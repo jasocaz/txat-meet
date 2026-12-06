@@ -220,6 +220,12 @@
   color: #fff;
 }
 
+.langLabel {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.52);
+  letter-spacing: 0.01em;
+}
+
 .langSelect {
   appearance: none;
   background: transparent;
@@ -554,6 +560,70 @@
   color: rgba(255, 255, 255, 0.52);
   text-shadow: 0 1px 10px rgba(0, 0, 0, 0.8);
   max-width: 92%;
+}
+
+/* Thoughtful self-capture mirror card (validates what partner's interpreter heard & translated) */
+.selfMirrorTurn {
+  width: min(620px, 92%);
+  align-items: flex-start;
+  text-align: left;
+  padding: 10px 16px;
+  border-radius: 18px;
+  background: rgba(24, 18, 22, 0.58);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border: 1px solid rgba(255, 107, 95, 0.28);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.36);
+}
+
+.selfMirrorMeta {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  color: rgba(255, 173, 165, 0.88);
+}
+
+.selfMirrorLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.selfMirrorDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #ff6b5f;
+}
+
+.selfMirrorLang {
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 107, 95, 0.16);
+  border: 1px solid rgba(255, 107, 95, 0.32);
+  color: rgba(255, 210, 205, 0.94);
+}
+
+.selfMirrorHeard {
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.selfMirrorTranslated {
+  margin-top: 3px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.68);
 }
 
 .wordToken {

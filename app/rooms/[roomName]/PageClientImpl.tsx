@@ -37,6 +37,13 @@ import { useLowCPUOptimizer } from '@/lib/usePerfomanceOptimiser';
 import { appendCaption, type CaptionTurn } from '@/lib/captionTurns';
 import { startRecoverableCaptions } from '@/lib/liveCaptionRecovery';
 import { captionLanguages } from '@/lib/captionLanguages';
+import {
+  createCaptionEchoBroadcaster,
+  languageShortName,
+  useSelfEchoTurns,
+  type CaptionEchoPacket,
+  type SelfEchoTurn,
+} from '@/lib/captionEcho';
 import { LivingGlassStage } from '@/components/living-glass/LivingGlassStage';
 
 const CONN_DETAILS_ENDPOINT =
@@ -126,7 +133,7 @@ export function PageClientImpl(props: {
             />
             {/* Language selector moved from home to pre-join */}
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <label htmlFor="target-lang-prejoin">Translate to</label>
+              <label htmlFor="target-lang-prejoin">Your language (read in)</label>
               <select id="target-lang-prejoin" defaultValue={(typeof window !== 'undefined' ? ((window as any).__txat_target_lang || new URLSearchParams(window.location.search).get('target') || (typeof localStorage !== 'undefined' ? localStorage.getItem('txat_target_lang') : null)) : null) ?? 'en'} style={{ padding: '4px 8px' }}>
                 {captionLanguages.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
               </select>
@@ -686,6 +693,13 @@ function LiveCaptions({ room }: { room: Room }) {
   const [language, setLanguage] = React.useState<string>(() => (window as any).__txat_target_lang || 'en');
   const [attempt, setAttempt] = React.useState(0);
   const [statuses, setStatuses] = React.useState<Record<string, string>>({});
+  const selfEchoTurns = useSelfEchoTurns(room);
+  const echoBroadcaster = React.useMemo(() => createCaptionEchoBroadcaster(room), [room]);
+  React.useEffect(() => () => echoBroadcaster.dispose(), [echoBroadcaster]);
+  const emitEcho = React.useCallback(
+    (packet: CaptionEchoPacket) => echoBroadcaster.emit(packet),
+    [echoBroadcaster],
+  );
   const report = React.useCallback((key: string, status?: string) => {
     setStatuses(prev => {
       const next = { ...prev };
@@ -712,24 +726,76 @@ function LiveCaptions({ room }: { room: Room }) {
       error={error} retry={() => setAttempt(n => n + 1)} />
     {sources.map(({ participant, publication }, index) => <SpeakerCaptions
       key={keys[index]} sessionKey={keys[index]} identity={participant.identity}
-      track={publication.track!.mediaStreamTrack} language={language} report={report} />)}
+      isRemote={!participant.isLocal}
+      listenerIdentity={room.localParticipant.identity}
+      listenerName={room.localParticipant.name || ''}
+      track={publication.track!.mediaStreamTrack} language={language} report={report}
+      onEmitEcho={emitEcho} />)}
+    {!solo && selfEchoTurns.length > 0 && (
+      <SelfEchoCaptions identity={room.localParticipant.identity} turns={selfEchoTurns} />
+    )}
   </>;
 }
 
-function SpeakerCaptions({ identity, track, language, sessionKey, report }: {
-  identity: string; track: MediaStreamTrack; language: string; sessionKey: string;
+function SpeakerCaptions({
+  identity,
+  isRemote,
+  listenerIdentity,
+  listenerName,
+  track,
+  language,
+  sessionKey,
+  report,
+  onEmitEcho,
+}: {
+  identity: string;
+  isRemote: boolean;
+  listenerIdentity: string;
+  listenerName: string;
+  track: MediaStreamTrack;
+  language: string;
+  sessionKey: string;
   report: (key: string, status?: string) => void;
+  onEmitEcho: (packet: CaptionEchoPacket) => void;
 }) {
   const [turns, setTurns] = React.useState<CaptionTurn[]>([]);
+  const turnsRef = React.useRef<CaptionTurn[]>([]);
   React.useEffect(() => {
+    turnsRef.current = [];
     setTurns([]);
     const close = startRecoverableCaptions(track, language, {
       onLive: () => report(sessionKey, 'live'),
       onError: message => report(sessionKey, message),
-      onDelta: (side, delta, at) => setTurns(prev => appendCaption(prev, side, delta, at)),
+      onDelta: (side, delta, at) => {
+        const next = appendCaption(turnsRef.current, side, delta, at);
+        turnsRef.current = next;
+        setTurns(next);
+        if (isRemote && next.length > 0) {
+          let targetTurn = next[next.length - 1];
+          for (let i = next.length - 1; i >= 0; i--) {
+            if (next[i].start <= at) {
+              targetTurn = next[i];
+              break;
+            }
+          }
+          if (targetTurn) {
+            onEmitEcho({
+              turnId: `${listenerIdentity}:${sessionKey}:${targetTurn.start}`,
+              speakerIdentity: identity,
+              listenerIdentity,
+              listenerName: listenerName || undefined,
+              targetLanguage: language,
+              source: targetTurn.source,
+              translation: targetTurn.translation.map((part) => part.text).join(''),
+              turnStart: targetTurn.start,
+              updatedAt: Date.now(),
+            });
+          }
+        }
+      },
     });
     return () => { close(); report(sessionKey); };
-  }, [track, language, sessionKey, report]);
+  }, [track, language, sessionKey, report, isRemote, listenerIdentity, listenerName, identity, onEmitEcho]);
   const participants = useParticipants();
   const [container, setContainer] = React.useState<Element | null>(null);
   const [isDesktop, setIsDesktop] = React.useState(false);
@@ -889,4 +955,193 @@ function SpeakerCaptions({ identity, track, language, sessionKey, report }: {
   );
 }
 
-// (test overlay removed; using real transcript overlays below)
+// Classic self-tile echo captions: shows the local speaker what their partner's
+// interpreter actually heard and translated, right on their own video tile.
+function SelfEchoCaptions({ identity, turns }: { identity: string; turns: SelfEchoTurn[] }) {
+  const participants = useParticipants();
+  const [container, setContainer] = React.useState<Element | null>(null);
+  const [isDesktop, setIsDesktop] = React.useState(false);
+
+  React.useEffect(() => {
+    const check = () => setIsDesktop(window.innerWidth >= 768);
+    check();
+    window.addEventListener('resize', check);
+    return () => window.removeEventListener('resize', check);
+  }, []);
+
+  React.useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const escId = (window as any).CSS?.escape
+      ? (window as any).CSS.escape(identity)
+      : identity.replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+    const tryFind = () => {
+      let tile: Element | null = document.querySelector(
+        `.lk-participant-tile[data-lk-identity="${escId}"]`,
+      );
+      if (!tile) {
+        const p = participants.find((pp) => pp.identity === identity);
+        const displayName = p?.name ?? identity.split('__')[0];
+        if (displayName) {
+          const escName = (window as any).CSS?.escape
+            ? (window as any).CSS.escape(displayName)
+            : displayName.replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+          const nameEl =
+            document.querySelector(
+              `.lk-participant-name[data-lk-participant-name="${escName}"]`,
+            ) ||
+            Array.from(document.querySelectorAll('.lk-participant-name')).find(
+              (el) => el.textContent?.trim().toLowerCase() === displayName.toLowerCase(),
+            ) ||
+            null;
+          if (nameEl) tile = (nameEl as HTMLElement).closest('.lk-participant-tile');
+        }
+      }
+      if (tile) {
+        const h = tile as HTMLElement;
+        if (getComputedStyle(h).position === 'static') {
+          h.style.position = 'relative';
+          h.style.overflow = 'visible';
+        }
+        setContainer(h);
+      }
+    };
+    tryFind();
+    const obs = new MutationObserver(tryFind);
+    obs.observe(document.body, { childList: true, subtree: true });
+    return () => obs.disconnect();
+  }, [identity, participants]);
+
+  const bubblesRef = React.useRef<HTMLDivElement | null>(null);
+  const bubblesAtBottom = React.useRef(true);
+  const [showJump, setShowJump] = React.useState(false);
+
+  React.useEffect(() => {
+    const el = bubblesRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 10;
+      bubblesAtBottom.current = atBottom;
+      if (atBottom) setShowJump(false);
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, [container]);
+
+  React.useEffect(() => {
+    const el = bubblesRef.current;
+    if (!el) return;
+    if (bubblesAtBottom.current) {
+      requestAnimationFrame(() => {
+        el.scrollTop = el.scrollHeight;
+      });
+    } else {
+      setShowJump(true);
+    }
+  }, [turns]);
+
+  if (!container) return null;
+  return createPortal(
+    <div
+      style={{
+        position: 'absolute',
+        left: 8,
+        right: 8,
+        bottom: 40,
+        zIndex: 9999,
+        pointerEvents: 'auto',
+        maxHeight: isDesktop ? 240 : 180,
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
+      <div
+        ref={bubblesRef}
+        style={{
+          overflowY: 'auto',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 8,
+          alignItems: 'flex-end',
+          padding: '4px 0',
+        }}
+      >
+        {turns.map((turn) => (
+          <div
+            key={turn.turnId}
+            data-self-echo-turn
+            style={{
+              background: 'rgba(0,122,255,0.72)',
+              border: '1px solid rgba(255,255,255,0.16)',
+              borderRadius: '16px 16px 4px 16px',
+              padding: '8px 14px',
+              maxWidth: '88%',
+              color: 'white',
+              lineHeight: 1.42,
+              whiteSpace: 'pre-wrap',
+            }}
+          >
+            <div
+              style={{
+                fontSize: 10.5,
+                letterSpacing: '0.03em',
+                opacity: 0.78,
+                marginBottom: 2,
+                display: 'flex',
+                justifyContent: 'space-between',
+                gap: 10,
+              }}
+            >
+              <span>Captured</span>
+              <span>→ {languageShortName(turn.targetLanguage)}</span>
+            </div>
+            {turn.source.trim() && (
+              <div style={{ fontSize: isDesktop ? 14 : 13, fontWeight: 500 }}>
+                {turn.source}
+              </div>
+            )}
+            {turn.translation.trim() && (
+              <div
+                lang={turn.targetLanguage}
+                style={{ fontSize: 12.5, opacity: 0.86, marginTop: 2 }}
+              >
+                {turn.translation}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      {showJump && (
+        <button
+          onClick={() => {
+            if (bubblesRef.current) {
+              bubblesRef.current.scrollTop = bubblesRef.current.scrollHeight;
+              bubblesAtBottom.current = true;
+              setShowJump(false);
+            }
+          }}
+          style={{
+            alignSelf: 'center',
+            marginTop: 4,
+            width: 28,
+            height: 28,
+            borderRadius: 14,
+            border: '1.5px solid #22c55e',
+            background: 'rgba(34,197,94,0.15)',
+            color: '#22c55e',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: 14,
+            lineHeight: 1,
+            padding: 0,
+          }}
+          aria-label="Jump to latest"
+        >
+          ↓
+        </button>
+      )}
+    </div>,
+    container,
+  );
+}

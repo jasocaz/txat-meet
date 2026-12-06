@@ -3,6 +3,7 @@
 import React from 'react';
 import styles from '@/styles/LivingGlass.module.css';
 import { tokenizeWords, type GlassStreamItem } from '@/lib/livingGlassTurns';
+import { languageShortName } from '@/lib/captionEcho';
 import type { SelectedWordContext } from './WordBridgePopover';
 
 export function CrystallizingStream({
@@ -66,6 +67,83 @@ export function CrystallizingStream({
         const isEvaporating = item.phase === 'evaporating' && !isPinned;
         const isWhispering = item.phase === 'whispering' && !item.translation.trim();
         const isCrystallizing = item.phase === 'crystallizing';
+
+        if (item.isEcho) {
+          const translatedTokens = tokenizeWords(item.translation, item.echoTargetLanguage || item.language);
+          const targetLabel = languageShortName(item.echoTargetLanguage || item.language);
+          return (
+            <div
+              key={item.id}
+              data-glass-turn
+              data-glass-self-echo
+              data-phase={item.phase}
+              className={[
+                styles.streamTurn,
+                styles.selfMirrorTurn,
+                isEvaporating ? styles.streamTurnEvaporating : '',
+                isPinned ? styles.streamTurnPinned : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            >
+              <div className={styles.selfMirrorMeta}>
+                <span className={styles.selfMirrorLeft}>
+                  <span className={styles.selfMirrorDot} />
+                  <span>You · captured</span>
+                </span>
+                <span className={styles.selfMirrorLang}>→ {targetLabel}</span>
+              </div>
+              {item.source.trim() && (
+                <div className={styles.selfMirrorHeard}>{item.source}</div>
+              )}
+              {item.translation.trim() ? (
+                <div
+                  lang={item.echoTargetLanguage || item.language}
+                  className={[
+                    styles.selfMirrorTranslated,
+                    isCrystallizing ? styles.translationCrystallizing : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  {translatedTokens.map((tok) => {
+                    if (!tok.isWord) {
+                      return <React.Fragment key={tok.index}>{tok.text}</React.Fragment>;
+                    }
+                    const active =
+                      selectedWord?.turnId === item.id && selectedWord.word === tok.text;
+                    return (
+                      <span
+                        key={tok.index}
+                        role="button"
+                        tabIndex={0}
+                        className={`${styles.wordToken} ${active ? styles.wordTokenActive : ''}`}
+                        onClick={(e) => handleWordClick(e, tok.text, item)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleWordClick(
+                              e as unknown as React.MouseEvent<HTMLSpanElement>,
+                              tok.text,
+                              item,
+                            );
+                          }
+                        }}
+                      >
+                        {tok.text}
+                      </span>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className={styles.selfMirrorTranslated} style={{ opacity: 0.45 }}>
+                  Translating to {targetLabel}…
+                </div>
+              )}
+            </div>
+          );
+        }
+
         const tokens = tokenizeWords(item.translation, item.language);
 
         return (

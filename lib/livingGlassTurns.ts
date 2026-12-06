@@ -11,6 +11,9 @@ export type GlassStreamItem = {
   speakerIdentity: string;
   speakerName: string;
   isLocal: boolean;
+  isEcho?: boolean;
+  echoTargetLanguage?: string;
+  echoListenerName?: string;
   source: string;
   translation: string;
   language: string;

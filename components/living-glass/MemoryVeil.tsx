@@ -3,6 +3,7 @@
 import React from 'react';
 import styles from '@/styles/LivingGlass.module.css';
 import { tokenizeWords, type GlassStreamItem } from '@/lib/livingGlassTurns';
+import { languageShortName } from '@/lib/captionEcho';
 import type { SelectedWordContext } from './WordBridgePopover';
 
 function formatTime(ms: number): string {
@@ -91,46 +92,99 @@ export function MemoryVeil({
                   <span>
                     {item.kind === 'typed' ? '⌨ ' : ''}
                     {item.isLocal ? 'You' : item.speakerName}
+                    {item.isEcho && item.echoTargetLanguage
+                      ? ` · captured → ${languageShortName(item.echoTargetLanguage)}`
+                      : ''}
                   </span>
                   <span>{formatTime(item.startedAt)}</span>
                 </div>
-                <div className={styles.veilTranslation} lang={item.language}>
-                  {tokens.map((tok) => {
-                    if (!tok.isWord) {
-                      return <React.Fragment key={tok.index}>{tok.text}</React.Fragment>;
-                    }
-                    const active =
-                      selectedWord?.turnId === item.id && selectedWord.word === tok.text;
-                    return (
-                      <span
-                        key={tok.index}
-                        role="button"
-                        tabIndex={0}
-                        className={`${styles.wordToken} ${active ? styles.wordTokenActive : ''}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          onSelectWord({
-                            word: tok.text,
-                            translatedSentence: primary,
-                            sourceSentence: item.source,
-                            turnId: item.id,
-                            anchorRect: {
-                              top: rect.top,
-                              left: rect.left,
-                              width: rect.width,
-                              height: rect.height,
-                            },
-                          });
-                        }}
+                {item.isEcho ? (
+                  <>
+                    {item.source.trim() && (
+                      <div className={styles.veilTranslation}>{item.source}</div>
+                    )}
+                    {item.translation.trim() && (
+                      <div
+                        className={styles.veilSource}
+                        lang={item.echoTargetLanguage || item.language}
                       >
-                        {tok.text}
-                      </span>
-                    );
-                  })}
-                </div>
-                {item.source.trim() && item.translation.trim() && item.source.trim() !== item.translation.trim() && (
-                  <div className={styles.veilSource}>{item.source}</div>
+                        {tokens.map((tok) => {
+                          if (!tok.isWord) {
+                            return <React.Fragment key={tok.index}>{tok.text}</React.Fragment>;
+                          }
+                          const active =
+                            selectedWord?.turnId === item.id && selectedWord.word === tok.text;
+                          return (
+                            <span
+                              key={tok.index}
+                              role="button"
+                              tabIndex={0}
+                              className={`${styles.wordToken} ${active ? styles.wordTokenActive : ''}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                onSelectWord({
+                                  word: tok.text,
+                                  translatedSentence: item.translation,
+                                  sourceSentence: item.source,
+                                  turnId: item.id,
+                                  anchorRect: {
+                                    top: rect.top,
+                                    left: rect.left,
+                                    width: rect.width,
+                                    height: rect.height,
+                                  },
+                                });
+                              }}
+                            >
+                              {tok.text}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <div className={styles.veilTranslation} lang={item.language}>
+                      {tokens.map((tok) => {
+                        if (!tok.isWord) {
+                          return <React.Fragment key={tok.index}>{tok.text}</React.Fragment>;
+                        }
+                        const active =
+                          selectedWord?.turnId === item.id && selectedWord.word === tok.text;
+                        return (
+                          <span
+                            key={tok.index}
+                            role="button"
+                            tabIndex={0}
+                            className={`${styles.wordToken} ${active ? styles.wordTokenActive : ''}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              onSelectWord({
+                                word: tok.text,
+                                translatedSentence: primary,
+                                sourceSentence: item.source,
+                                turnId: item.id,
+                                anchorRect: {
+                                  top: rect.top,
+                                  left: rect.left,
+                                  width: rect.width,
+                                  height: rect.height,
+                                },
+                              });
+                            }}
+                          >
+                            {tok.text}
+                          </span>
+                        );
+                      })}
+                    </div>
+                    {item.source.trim() && item.translation.trim() && item.source.trim() !== item.translation.trim() && (
+                      <div className={styles.veilSource}>{item.source}</div>
+                    )}
+                  </>
                 )}
               </div>
             );

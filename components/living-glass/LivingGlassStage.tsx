@@ -31,6 +31,11 @@ import {
   type GlassChatPacket,
   type GlassSpotlightPacket,
 } from '@/lib/useComprehensionSync';
+import {
+  createCaptionEchoBroadcaster,
+  useSelfEchoTurns,
+  type CaptionEchoPacket,
+} from '@/lib/captionEcho';
 import { CrystallizingStream } from './CrystallizingStream';
 import { MemoryVeil } from './MemoryVeil';
 import {
@@ -79,16 +84,21 @@ function GlassCaptionFeed({
   identity,
   speakerName,
   isLocal,
+  listenerIdentity,
+  listenerName,
   track,
   language,
   onStatus,
   onRecords,
   onRemoteActivity,
+  onEmitEcho,
 }: {
   sessionKey: string;
   identity: string;
   speakerName: string;
   isLocal: boolean;
+  listenerIdentity: string;
+  listenerName: string;
   track: MediaStreamTrack;
   language: string;
   onStatus: (key: string, status?: string) => void;
@@ -107,6 +117,7 @@ function GlassCaptionFeed({
     side: 'source' | 'translation',
     turnStart: number,
   ) => void;
+  onEmitEcho: (packet: CaptionEchoPacket) => void;
 }) {
   const turnsRef = React.useRef<CaptionTurn[]>([]);
   const timingRef = React.useRef<
@@ -145,6 +156,18 @@ function GlassCaptionFeed({
           });
           if (!isLocal) {
             onRemoteActivity(identity, side, targetTurn.start);
+            const translatedText = targetTurn.translation.map((p) => p.text).join('');
+            onEmitEcho({
+              turnId: `${listenerIdentity}:${sessionKey}:${targetTurn.start}`,
+              speakerIdentity: identity,
+              listenerIdentity,
+              listenerName,
+              targetLanguage: language,
+              source: targetTurn.source,
+              translation: translatedText,
+              turnStart: targetTurn.start,
+              updatedAt: now,
+            });
           }
         }
 
@@ -178,11 +201,14 @@ function GlassCaptionFeed({
     identity,
     speakerName,
     isLocal,
+    listenerIdentity,
+    listenerName,
     track,
     language,
     onStatus,
     onRecords,
     onRemoteActivity,
+    onEmitEcho,
   ]);
 
   return null;
@@ -256,9 +282,16 @@ export function LivingGlassStage({
     });
   }, []);
 
-  // Comprehension pulse sync
+  // Comprehension pulse sync & self-capture echo
   const { comprehensionState, listenerName, reportRemoteTurnActivity } =
     useComprehensionSync(room);
+  const selfEchoTurns = useSelfEchoTurns(room);
+  const echoBroadcaster = React.useMemo(() => createCaptionEchoBroadcaster(room), [room]);
+  React.useEffect(() => () => echoBroadcaster.dispose(), [echoBroadcaster]);
+  const emitEcho = React.useCallback(
+    (packet: CaptionEchoPacket) => echoBroadcaster.emit(packet),
+    [echoBroadcaster],
+  );
 
   // Unified timeline storage (speech records + typed messages)
   const [speechBuckets, setSpeechBuckets] = React.useState<
@@ -703,6 +736,37 @@ export function LivingGlassStage({
       }
     }
 
+    if (!isSolo) {
+      for (const echo of selfEchoTurns) {
+        const id = `echo:${echo.turnId}`;
+        const phase = computeTurnPhase({
+          source: echo.source,
+          translation: echo.translation,
+          updatedAt: echo.updatedAt,
+          lastTranslationAt: echo.lastTranslationAt,
+          now,
+          pinned: selectedWord?.turnId === id,
+        });
+        items.push({
+          id,
+          kind: 'speech',
+          speakerIdentity: localParticipant.identity,
+          speakerName: displayNameFor(localParticipant),
+          isLocal: true,
+          isEcho: true,
+          echoTargetLanguage: echo.targetLanguage,
+          echoListenerName: echo.listenerName,
+          source: echo.source,
+          translation: echo.translation,
+          language: echo.targetLanguage,
+          startedAt: echo.startedAt,
+          updatedAt: echo.updatedAt,
+          lastTranslationAt: echo.lastTranslationAt,
+          phase,
+        });
+      }
+    }
+
     for (const typed of typedItems) {
       const phase = computeTurnPhase({
         source: typed.source,
@@ -716,7 +780,7 @@ export function LivingGlassStage({
     }
 
     return mergeGlassTimeline(items);
-  }, [speechBuckets, typedItems, now, selectedWord?.turnId]);
+  }, [speechBuckets, selfEchoTurns, isSolo, localParticipant, typedItems, now, selectedWord?.turnId]);
 
   const visibleStageItems = React.useMemo(
     () => getVisibleStageItems(fullTimeline, 3),
@@ -820,11 +884,14 @@ export function LivingGlassStage({
           identity={participant.identity}
           speakerName={displayNameFor(participant)}
           isLocal={participant.isLocal}
+          listenerIdentity={localParticipant.identity}
+          listenerName={displayNameFor(localParticipant)}
           track={publication.track!.mediaStreamTrack}
           language={language}
           onStatus={reportStatus}
           onRecords={handleSpeechRecords}
           onRemoteActivity={reportRemoteTurnActivity}
+          onEmitEcho={emitEcho}
         />
       ))}
 
@@ -899,8 +966,9 @@ export function LivingGlassStage({
               style={{ cursor: 'default' }}
             >
               <span className={`${styles.statusDot} ${statusDotClass}`} />
+              <span className={styles.langLabel}>Read in</span>
               <select
-                aria-label="Translate to language"
+                aria-label="Your language (read captions in)"
                 className={styles.langSelect}
                 value={language}
                 onChange={(e) => handleLanguageChange(e.target.value)}

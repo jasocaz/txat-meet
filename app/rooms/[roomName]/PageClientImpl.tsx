@@ -35,7 +35,7 @@ import { createPortal } from 'react-dom';
 import { useSetupE2EE } from '@/lib/useSetupE2EE';
 import { useLowCPUOptimizer } from '@/lib/usePerfomanceOptimiser';
 import { appendCaption, type CaptionTurn } from '@/lib/captionTurns';
-import { startCaptionSession } from '@/lib/startCaptionSession';
+import { startRecoverableCaptions } from '@/lib/liveCaptionRecovery';
 import { captionLanguages } from '@/lib/captionLanguages';
 
 const CONN_DETAILS_ENDPOINT =
@@ -666,7 +666,7 @@ function SpeakerCaptions({ identity, track, language, sessionKey, report }: {
   const [turns, setTurns] = React.useState<CaptionTurn[]>([]);
   React.useEffect(() => {
     setTurns([]);
-    const close = startCaptionSession(track, language, {
+    const close = startRecoverableCaptions(track, language, {
       onLive: () => report(sessionKey, 'live'),
       onError: message => report(sessionKey, message),
       onDelta: (side, delta, at) => setTurns(prev => appendCaption(prev, side, delta, at)),

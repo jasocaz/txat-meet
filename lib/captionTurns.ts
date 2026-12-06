@@ -8,6 +8,10 @@ export type CaptionTurn = {
   translation: Fragment[];
 };
 
+function endsSentence(text: string) {
+  return /[.!?…。！？][”’"')\]]*\s*$/u.test(text);
+}
+
 // Translation sessions stream continuously. Use gaps in the source transcript's
 // audio-frame timestamps so a slow translation doesn't keep the speaker's turn open.
 export function appendCaption(turns: CaptionTurn[], side: TranscriptSide, text: string, at: number): CaptionTurn[] {
@@ -19,11 +23,19 @@ export function appendCaption(turns: CaptionTurn[], side: TranscriptSide, text: 
   let turn = next[index];
 
   if (side === 'translation') {
-    next[index] = { ...turn, translation: [...turn.translation, { text, at }].slice(-1200) };
-    return next;
+    const last = turn.translation[turn.translation.length - 1];
+    const translatedTail = turn.translation.slice(-4).map(fragment => fragment.text).join('');
+    const gap = endsSentence(translatedTail) ? 1000 : 1800;
+    if (index === next.length - 1 && last && at - last.at >= gap &&
+        at - (turn.lastSourceAt ?? turn.start) >= 1800 && /[\p{L}\p{N}]/u.test(text)) {
+      next.push({ start: at, source: '', translation: [{ text, at }] });
+    } else {
+      next[index] = { ...turn, translation: [...turn.translation, { text, at }].slice(-1200) };
+    }
+    return next.slice(-60);
   }
 
-  const pauseMs = /[.!?…。！？][”’"')\]]*\s*$/u.test(turn.source) ? 1000 : 1800;
+  const pauseMs = endsSentence(turn.source) ? 1000 : 1800;
   if (index === next.length - 1 && turn.lastSourceAt !== undefined &&
       at - turn.lastSourceAt >= pauseMs && /[\p{L}\p{N}]/u.test(text)) {
     // A translated fragment can arrive before its corresponding source event.

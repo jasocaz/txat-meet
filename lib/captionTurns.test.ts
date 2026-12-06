@@ -16,3 +16,13 @@ it('splits unpunctuated speech after a longer pause and aligns early and late tr
   turns = appendCaption(turns, 'translation', '.', 2200);
   expect(turns.map(t => t.translation.map(p => p.text).join(''))).toEqual(['hola.', 'adiós']);
 });
+
+it('separates translated turns while the source feed is silent and accepts resumed source', () => {
+  let turns = appendCaption([], 'source', 'Wait', 100);
+  turns = appendCaption(turns, 'translation', 'Espera.', 400);
+  turns = appendCaption(turns, 'translation', 'Interesante.', 3600);
+  turns = appendCaption(turns, 'translation', '¿Qué pasa?', 6200);
+  turns = appendCaption(turns, 'source', 'What happened?', 6300);
+  expect(turns.map(t => t.source)).toEqual(['Wait', '', 'What happened?']);
+  expect(turns.map(t => t.translation.length)).toEqual([1, 1, 1]);
+});

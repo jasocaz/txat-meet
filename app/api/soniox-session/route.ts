@@ -3,10 +3,10 @@ export const runtime = 'nodejs';
 const DEFAULT_SONIOX_MODEL = process.env.SONIOX_STT_MODEL || 'stt-rt-v6';
 
 export async function POST() {
-  const apiKey = process.env.SONIOX_API_KEY;
+  const apiKey = process.env.SONIOX_API_KEY?.trim();
   if (!apiKey) {
     return Response.json(
-      { error: 'Soniox API key missing. Set SONIOX_API_KEY in the server environment.' },
+      { error: 'Soniox API key missing. Set SONIOX_API_KEY in the server environment and redeploy.' },
       { status: 503 },
     );
   }

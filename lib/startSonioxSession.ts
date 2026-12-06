@@ -94,6 +94,7 @@ export function startSonioxSession(
 
   function fail(message: string) {
     if (stopped) return;
+    console.error('[soniox] Caption session failed:', message);
     close();
     callbacks.onError(message);
   }
@@ -113,7 +114,9 @@ export function startSonioxSession(
       throw new Error('Browser does not support Web Audio capture.');
     }
 
-    audioCtx = new AudioCtx({ sampleRate: TARGET_SAMPLE_RATE });
+    // Use the device's native sample rate to avoid cross-sample-rate errors in
+    // createMediaStreamSource; the PCM worklet and fallback resampler convert to 16kHz.
+    audioCtx = new AudioCtx();
     if (audioCtx.state === 'suspended') {
       await audioCtx.resume().catch(() => {});
     }
@@ -246,8 +249,9 @@ export function startSonioxSession(
       // onclose handles reconnect / final error reporting.
     };
 
-    socket.onclose = () => {
+    socket.onclose = (event) => {
       if (stopped || ws !== socket) return;
+      console.warn('[soniox] WebSocket closed:', event?.code, event?.reason);
       const pending = assembler.finalizePending();
       if (pending) callbacks.onTurn(pending);
       nextTurnId = assembler.getNextTurnId();
@@ -263,7 +267,8 @@ export function startSonioxSession(
           );
         }, delayMs);
       } else {
-        fail('Soniox caption connection closed.');
+        const detail = event?.reason ? ` (${event.reason})` : event?.code ? ` (code ${event.code})` : '';
+        fail(`Soniox caption connection closed${detail}.`);
       }
     };
   }

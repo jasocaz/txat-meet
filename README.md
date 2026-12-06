@@ -26,8 +26,7 @@ Txat is a real-time translation video conferencing app built on [LiveKit Compone
 
 - This is a [Next.js](https://nextjs.org/) project bootstrapped with [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
 - App is built with [@livekit/components-react](https://github.com/livekit/components-js/) library.
-- Translation powered by OpenAI GPT-4o and Whisper
-- Deployed on Vercel (dev) and Railway (production)
+- Browser microphone audio streams to OpenAI Realtime for transcription. The server translates finalized captions with GPT-6 Luna by default, and LiveKit distributes captions to the room.
 
 ## Dev Setup
 
@@ -36,9 +35,8 @@ Steps to get a local dev setup up and running:
 1. Run `pnpm install` to install all dependencies.
 2. Copy `.env.example` in the project root and rename it to `.env.local`.
 3. Update the missing environment variables in the newly created `.env.local` file.
-4. Set up the captions agent (see `agent-starter-node/` directory)
-5. Run `pnpm dev` to start the development server and visit [http://localhost:3000](http://localhost:3000) to see the result.
-6. Start development 🎉
+4. Run `pnpm dev` to start the development server and visit [http://localhost:3000](http://localhost:3000) to see the result.
+5. Start development 🎉
 
 ## Environment Variables
 
@@ -47,8 +45,6 @@ Required environment variables:
 - `LIVEKIT_URL` - Your LiveKit server URL
 - `LIVEKIT_API_KEY` - LiveKit API key
 - `LIVEKIT_API_SECRET` - LiveKit API secret  
-- `CAPTIONS_AGENT_URL` - URL of your deployed captions agent
+- `OPENAI_API_KEY` - Server key for transcription and translation
 
-## Captions Agent
-
-The transcription and translation functionality requires a separate Node.js agent. See the `agent-starter-node/` directory for setup instructions.
+Browser captions default to `NEXT_PUBLIC_CAPTIONS_MODE=client` and `NEXT_PUBLIC_CAPTIONS_SRC=fork`. The optional server setting `OPENAI_TRANSLATE_MODEL` selects the text translation model for both captions and chat.

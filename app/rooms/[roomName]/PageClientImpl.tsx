@@ -37,8 +37,8 @@ import { startOpenAIRealtimeTranscriber } from '@/lib/useRealtimeTranscriber';
 const CONN_DETAILS_ENDPOINT =
   process.env.NEXT_PUBLIC_CONN_DETAILS_ENDPOINT ?? '/api/connection-details';
 const SHOW_SETTINGS_MENU = process.env.NEXT_PUBLIC_SHOW_SETTINGS_MENU == 'true';
-const CAPTIONS_MODE = (process.env.NEXT_PUBLIC_CAPTIONS_MODE || 'agent').toLowerCase();
-const CAPTIONS_SRC = (process.env.NEXT_PUBLIC_CAPTIONS_SRC || 'lk').toLowerCase(); // 'fork' | 'lk'
+const CAPTIONS_MODE = (process.env.NEXT_PUBLIC_CAPTIONS_MODE || 'client').toLowerCase();
+const CAPTIONS_SRC = (process.env.NEXT_PUBLIC_CAPTIONS_SRC || 'fork').toLowerCase(); // 'fork' | 'lk'
 
 export function PageClientImpl(props: {
   roomName: string;
@@ -77,13 +77,6 @@ export function PageClientImpl(props: {
     const sttLang = sttSelect?.value;
     if (sttLang) {
       (window as any).__txat_stt_lang = sttLang;
-    }
-    // Capture per-user model preferences
-    const translateModelSelect = document.getElementById('translate-model-prejoin') as HTMLSelectElement | null;
-    const translateModel = translateModelSelect?.value;
-    if (translateModel) {
-      (window as any).__txat_translate_model = translateModel;
-      try { localStorage.setItem('txat_translate_model', translateModel); } catch {}
     }
     const transcribeModelSelect = document.getElementById('transcribe-model-prejoin') as HTMLSelectElement | null;
     const transcribeModel = transcribeModelSelect?.value;
@@ -143,13 +136,6 @@ export function PageClientImpl(props: {
               <select id="transcribe-model-prejoin" defaultValue={(typeof window !== 'undefined' ? ((window as any).__txat_transcribe_model || (typeof localStorage !== 'undefined' ? localStorage.getItem('txat_transcribe_model') : null)) : null) ?? 'gpt-4o-mini-transcribe'} style={{ padding: '4px 8px' }}>
                 <option value="gpt-4o-mini-transcribe">gpt-4o-mini-transcribe (default)</option>
                 <option value="gpt-4o-transcribe">gpt-4o-transcribe</option>
-              </select>
-            </div>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <label htmlFor="translate-model-prejoin">Translation model</label>
-              <select id="translate-model-prejoin" defaultValue={(typeof window !== 'undefined' ? ((window as any).__txat_translate_model || (typeof localStorage !== 'undefined' ? localStorage.getItem('txat_translate_model') : null)) : null) ?? 'gpt-4o-mini'} style={{ padding: '4px 8px' }}>
-                <option value="gpt-4o-mini">gpt-4o-mini (default)</option>
-                <option value="gpt-4o">gpt-4o</option>
               </select>
             </div>
           </div>
@@ -392,7 +378,7 @@ function VideoConferenceComponent(props: {
                   if (target) {
                     (async () => {
                       try {
-                        const tr = await fetch('/api/translate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, target, model: (window as any).__txat_translate_model || undefined }) });
+                        const tr = await fetch('/api/translate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, target }) });
                         if (tr.ok) {
                           const tj = await tr.json();
                           const translatedText = String(tj?.translated || '').trim();
@@ -693,7 +679,7 @@ function ChatTranslator(props: { room: Room }) {
         const r = await fetch('/api/translate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: txt, target, model: (window as any).__txat_translate_model || undefined }),
+          body: JSON.stringify({ text: txt, target }),
         });
         if (!r.ok) return;
         const j = await r.json();

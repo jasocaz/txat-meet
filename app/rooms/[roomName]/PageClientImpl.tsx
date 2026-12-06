@@ -35,7 +35,19 @@ import { createPortal } from 'react-dom';
 import { useSetupE2EE } from '@/lib/useSetupE2EE';
 import { useLowCPUOptimizer } from '@/lib/usePerfomanceOptimiser';
 import { appendCaption, type CaptionTurn } from '@/lib/captionTurns';
+import {
+  getCaptionEngineLabel,
+  parseCaptionEngine,
+  resolveRoomCaptionEngine,
+} from '@/lib/captionEngine';
+import {
+  CAPTION_DATA_TOPIC,
+  createCaptionTranslator,
+  type CaptionTranscriptMessage,
+  type TranslatedCaptionTurn,
+} from '@/lib/captionTranslator';
 import { startRecoverableCaptions } from '@/lib/liveCaptionRecovery';
+import { startSonioxSession } from '@/lib/startSonioxSession';
 import { captionLanguages } from '@/lib/captionLanguages';
 
 const CONN_DETAILS_ENDPOINT =
@@ -73,7 +85,15 @@ export function PageClientImpl(props: {
       (window as any).__txat_target_lang = target;
       try { localStorage.setItem('txat_target_lang', target); } catch {}
     }
-    url.searchParams.set('captions', new URLSearchParams(window.location.search).get('captions') === '1' ? '1' : '0');
+    const currentParams = new URLSearchParams(window.location.search);
+    url.searchParams.set('captions', currentParams.get('captions') === '1' ? '1' : '0');
+    const urlEngine = parseCaptionEngine(currentParams.get('engine'));
+    if (urlEngine) {
+      url.searchParams.set('engine', urlEngine);
+      if (currentParams.get('host') === '1') {
+        url.searchParams.set('host', '1');
+      }
+    }
     if (props.region) {
       url.searchParams.append('region', props.region);
     }
@@ -426,7 +446,11 @@ function LanguageDropdownInControlBar({ language, onChange, status, error, retry
     return () => obs.disconnect();
   }, []);
 
-  const borderColor = error ? '#e5484d' : status === 'Live captions connected' ? '#22c55e' : '#f5a524';
+  const borderColor = error
+    ? '#e5484d'
+    : status.startsWith('Live captions connected') || status.startsWith('Listening for captions')
+      ? '#22c55e'
+      : '#f5a524';
   const dropdown = (
     <>
     {error && <button className="lk-button" onClick={retry} title={error}>Retry captions</button>}
@@ -514,8 +538,13 @@ function CopyLinkButtonInControlBar() {
 
   const handleCopy = React.useCallback(() => {
     try {
-      const href = window.location.href;
-      navigator.clipboard.writeText(href).then(() => {
+      const copyUrl = new URL(window.location.href);
+      copyUrl.searchParams.delete('host');
+      const activeEngine = parseCaptionEngine((window as any).__txat_caption_engine);
+      if (copyUrl.searchParams.get('captions') === '1' && activeEngine) {
+        copyUrl.searchParams.set('engine', activeEngine);
+      }
+      navigator.clipboard.writeText(copyUrl.toString()).then(() => {
         // Blink border red twice
         setBlink(1);
         setTimeout(() => setBlink(0), 150);
@@ -629,6 +658,22 @@ function LiveCaptions({ room }: { room: Room }) {
   const [language, setLanguage] = React.useState<string>(() => (window as any).__txat_target_lang || 'en');
   const [attempt, setAttempt] = React.useState(0);
   const [statuses, setStatuses] = React.useState<Record<string, string>>({});
+  const localTurnListenersRef = React.useRef(new Set<(msg: CaptionTranscriptMessage) => void>());
+
+  const urlEngine = React.useMemo(
+    () =>
+      typeof window !== 'undefined'
+        ? parseCaptionEngine(new URLSearchParams(window.location.search).get('engine'))
+        : undefined,
+    [],
+  );
+  const engine = resolveRoomCaptionEngine(urlEngine, participants);
+  const engineLabel = getCaptionEngineLabel(engine);
+
+  React.useEffect(() => {
+    try { (window as any).__txat_caption_engine = engine; } catch {}
+  }, [engine]);
+
   const report = React.useCallback((key: string, status?: string) => {
     setStatuses(prev => {
       const next = { ...prev };
@@ -637,19 +682,90 @@ function LiveCaptions({ room }: { room: Room }) {
       return next;
     });
   }, []);
+
   const solo = participants.every(p => p.isLocal);
-  const sources = microphones.filter(({ participant, publication }) =>
-    connected && participant.isLocal === solo && participant.attributes['txat.captions'] === '1' &&
-    !publication.isMuted && publication.track?.mediaStreamTrack.readyState === 'live');
   const change = (value: string) => {
     setLanguage(value);
     (window as any).__txat_target_lang = value;
     try { localStorage.setItem('txat_target_lang', value); } catch {}
   };
+
+  if (engine === 'soniox') {
+    const localMic = microphones.find(
+      ({ participant, publication }) =>
+        connected &&
+        participant.isLocal &&
+        participant.attributes['txat.captions'] === '1' &&
+        !publication.isMuted &&
+        publication.track?.mediaStreamTrack.readyState === 'live',
+    );
+    const localSessionKey = localMic
+      ? ['soniox', localMic.publication.trackSid, attempt].join(':')
+      : undefined;
+    const captionParticipants = connected
+      ? participants.filter(
+          (participant) =>
+            participant.isLocal === solo && participant.attributes['txat.captions'] === '1',
+        )
+      : [];
+
+    const activeKeys = [
+      ...(localSessionKey ? [localSessionKey] : []),
+      ...captionParticipants.map((p) => `soniox-tl:${p.identity}`),
+    ];
+    const error = activeKeys.map((key) => statuses[key]).find((state) => state && state !== 'live');
+    const status = !connected
+      ? `Connecting live captions (${engineLabel})`
+      : localSessionKey
+        ? statuses[localSessionKey] === 'live'
+          ? `Live captions connected (${engineLabel})`
+          : `Connecting live captions (${engineLabel})`
+        : captionParticipants.length > 0
+          ? `Listening for captions (${engineLabel})`
+          : `Waiting for a caption-enabled microphone (${engineLabel})`;
+
+    return <>
+      <LanguageDropdownInControlBar
+        language={language}
+        onChange={change}
+        status={status}
+        error={error}
+        retry={() => setAttempt(n => n + 1)}
+      />
+      {localMic && localSessionKey && (
+        <LocalSonioxBroadcaster
+          key={localSessionKey}
+          room={room}
+          identity={localMic.participant.identity}
+          track={localMic.publication.track!.mediaStreamTrack}
+          sessionKey={localSessionKey}
+          localTurnListenersRef={localTurnListenersRef}
+          report={report}
+        />
+      )}
+      {captionParticipants.map((participant) => (
+        <SonioxSpeakerCaptions
+          key={participant.identity}
+          room={room}
+          identity={participant.identity}
+          language={language}
+          localTurnListenersRef={localTurnListenersRef}
+          report={report}
+        />
+      ))}
+    </>;
+  }
+
+  const sources = microphones.filter(({ participant, publication }) =>
+    connected && participant.isLocal === solo && participant.attributes['txat.captions'] === '1' &&
+    !publication.isMuted && publication.track?.mediaStreamTrack.readyState === 'live');
   const keys = sources.map(({ publication }) => [publication.trackSid, language, attempt].join(':'));
   const error = keys.map(key => statuses[key]).find(state => state && state !== 'live');
-  const status = !keys.length ? 'Waiting for a caption-enabled microphone' :
-    keys.every(key => statuses[key] === 'live') ? 'Live captions connected' : 'Connecting live captions';
+  const status = !keys.length
+    ? `Waiting for a caption-enabled microphone (${engineLabel})`
+    : keys.every(key => statuses[key] === 'live')
+      ? `Live captions connected (${engineLabel})`
+      : `Connecting live captions (${engineLabel})`;
   return <>
     <LanguageDropdownInControlBar language={language} onChange={change} status={status}
       error={error} retry={() => setAttempt(n => n + 1)} />
@@ -657,6 +773,145 @@ function LiveCaptions({ room }: { room: Room }) {
       key={keys[index]} sessionKey={keys[index]} identity={participant.identity}
       track={publication.track!.mediaStreamTrack} language={language} report={report} />)}
   </>;
+}
+
+function LocalSonioxBroadcaster({
+  room,
+  identity,
+  track,
+  sessionKey,
+  localTurnListenersRef,
+  report,
+}: {
+  room: Room;
+  identity: string;
+  track: MediaStreamTrack;
+  sessionKey: string;
+  localTurnListenersRef: React.MutableRefObject<Set<(msg: CaptionTranscriptMessage) => void>>;
+  report: (key: string, status?: string) => void;
+}) {
+  React.useEffect(() => {
+    const encoder = new TextEncoder();
+    let lastInterimPublishAt = 0;
+
+    const close = startSonioxSession(track, {
+      onLive: () => report(sessionKey, 'live'),
+      onError: (message) => report(sessionKey, message),
+      onTurn: (turn) => {
+        const nowMs = Date.now();
+        if (!turn.isFinal && nowMs - lastInterimPublishAt < 100) {
+          return;
+        }
+        if (!turn.isFinal) {
+          lastInterimPublishAt = nowMs;
+        }
+        const msg: CaptionTranscriptMessage = {
+          type: 'caption_turn',
+          speaker: identity,
+          turnId: turn.turnId,
+          text: turn.text,
+          finalText: turn.finalText,
+          isFinal: turn.isFinal,
+          languages: turn.languages,
+          at: nowMs,
+        };
+        localTurnListenersRef.current.forEach((listener) => {
+          try { listener(msg); } catch {}
+        });
+        try {
+          room.localParticipant
+            .publishData(encoder.encode(JSON.stringify(msg)), {
+              reliable: turn.isFinal,
+              topic: CAPTION_DATA_TOPIC,
+            })
+            .catch(() => {});
+        } catch {}
+      },
+    });
+    return () => {
+      close();
+      report(sessionKey);
+    };
+  }, [room, identity, track, sessionKey, localTurnListenersRef, report]);
+
+  return null;
+}
+
+function SonioxSpeakerCaptions({
+  room,
+  identity,
+  language,
+  localTurnListenersRef,
+  report,
+}: {
+  room: Room;
+  identity: string;
+  language: string;
+  localTurnListenersRef: React.MutableRefObject<Set<(msg: CaptionTranscriptMessage) => void>>;
+  report: (key: string, status?: string) => void;
+}) {
+  const [turns, setTurns] = React.useState<TranslatedCaptionTurn[]>([]);
+  const translatorRef = React.useRef<ReturnType<typeof createCaptionTranslator> | null>(null);
+  const initialLanguageRef = React.useRef(language);
+  const statusKey = `soniox-tl:${identity}`;
+
+  React.useEffect(() => {
+    const translator = createCaptionTranslator({
+      targetLanguage: initialLanguageRef.current,
+      onTurnsChange: (next) => {
+        setTurns(next);
+        report(statusKey);
+      },
+      onError: (message) => report(statusKey, message),
+    });
+    translatorRef.current = translator;
+
+    const decoder = new TextDecoder();
+    const handleMessage = (msg: CaptionTranscriptMessage) => {
+      if (msg.type === 'caption_turn' && msg.speaker === identity) {
+        translator.pushTurn(msg);
+      }
+    };
+
+    const onData = (payload: Uint8Array, participant?: { identity?: string }, _kind?: unknown, topic?: string) => {
+      if (topic !== CAPTION_DATA_TOPIC) return;
+      try {
+        const parsed = JSON.parse(decoder.decode(payload)) as CaptionTranscriptMessage;
+        if (parsed?.type !== 'caption_turn') return;
+        const speaker = parsed.speaker || participant?.identity;
+        if (speaker === identity) {
+          handleMessage({ ...parsed, speaker });
+        }
+      } catch {}
+    };
+
+    localTurnListenersRef.current.add(handleMessage);
+    room.on(RoomEvent.DataReceived, onData);
+
+    return () => {
+      localTurnListenersRef.current.delete(handleMessage);
+      room.off(RoomEvent.DataReceived, onData);
+      translator.dispose();
+      translatorRef.current = null;
+      report(statusKey);
+    };
+  }, [room, identity, localTurnListenersRef, report, statusKey]);
+
+  React.useEffect(() => {
+    translatorRef.current?.setTargetLanguage(language);
+  }, [language]);
+
+  return (
+    <CaptionOverlay
+      identity={identity}
+      language={language}
+      items={turns.map((turn) => ({
+        key: turn.turnId,
+        source: turn.source,
+        translation: turn.translation,
+      }))}
+    />
+  );
 }
 
 function SpeakerCaptions({ identity, track, language, sessionKey, report }: {
@@ -673,6 +928,29 @@ function SpeakerCaptions({ identity, track, language, sessionKey, report }: {
     });
     return () => { close(); report(sessionKey); };
   }, [track, language, sessionKey, report]);
+
+  return (
+    <CaptionOverlay
+      identity={identity}
+      language={language}
+      items={turns.map((turn) => ({
+        key: turn.start,
+        source: turn.source,
+        translation: turn.translation.map((part) => part.text).join(''),
+      }))}
+    />
+  );
+}
+
+function CaptionOverlay({
+  identity,
+  language,
+  items,
+}: {
+  identity: string;
+  language: string;
+  items: Array<{ key: string | number; source: string; translation: string }>;
+}) {
   const participants = useParticipants();
   const [container, setContainer] = React.useState<Element | null>(null);
   const [isDesktop, setIsDesktop] = React.useState(false);
@@ -755,7 +1033,7 @@ function SpeakerCaptions({ identity, track, language, sessionKey, report }: {
     } else {
       setShowJump(true);
     }
-  }, [turns]);
+  }, [items]);
 
   const isLocal = participants.some((p) => p.identity === identity && p.isLocal);
   const bubbleBg = isLocal ? 'rgba(0,122,255,0.75)' : 'rgba(60,60,67,0.75)';
@@ -788,12 +1066,12 @@ function SpeakerCaptions({ identity, track, language, sessionKey, report }: {
           padding: '4px 0',
         }}
       >
-        {turns.map(turn => <div key={turn.start} data-caption-turn style={{
+        {items.map(turn => <div key={turn.key} data-caption-turn style={{
           background: bubbleBg, borderRadius: bubbleRadius, padding: '8px 14px',
           maxWidth: '88%', color: 'white', lineHeight: 1.45, whiteSpace: 'pre-wrap',
         }}>
           <div style={{ fontSize: 13, opacity: 0.8 }}>{turn.source}</div>
-          <div lang={language} style={{ fontSize: isDesktop ? 15 : 14, fontWeight: 600 }}>{turn.translation.map(part => part.text).join('')}</div>
+          <div lang={language} style={{ fontSize: isDesktop ? 15 : 14, fontWeight: 600 }}>{turn.translation}</div>
         </div>)}
       </div>
       {showJump && (

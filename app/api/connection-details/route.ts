@@ -1,3 +1,4 @@
+import { parseCaptionEngine } from '@/lib/captionEngine';
 import { randomString } from '@/lib/client-utils';
 import { getLiveKitURL } from '@/lib/getLiveKitURL';
 import { ConnectionDetails } from '@/lib/types';
@@ -49,12 +50,24 @@ export async function GET(request: NextRequest) {
     if (!randomParticipantPostfix) {
       randomParticipantPostfix = randomString(4);
     }
+    const engine = parseCaptionEngine(request.nextUrl.searchParams.get('engine'));
+    const isHost = request.nextUrl.searchParams.get('host') === '1';
+    const attributes: Record<string, string> = {
+      'txat.captions': request.nextUrl.searchParams.get('captions') === '1' ? '1' : '0',
+    };
+    if (engine) {
+      attributes['txat.engine'] = engine;
+      if (isHost) {
+        attributes['txat.engine_host'] = '1';
+      }
+    }
+
     const participantToken = await createParticipantToken(
       {
         identity: `${participantName}__${randomParticipantPostfix}`,
         name: participantName,
         metadata,
-        attributes: { 'txat.captions': request.nextUrl.searchParams.get('captions') === '1' ? '1' : '0' },
+        attributes,
       },
       roomName,
     );

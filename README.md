@@ -26,7 +26,9 @@ Txat is a real-time translation video conferencing app built on [LiveKit Compone
 
 - This is a [Next.js](https://nextjs.org/) project bootstrapped with [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
 - App is built with [@livekit/components-react](https://github.com/livekit/components-js/) library.
-- LiveKit carries meeting audio. Each listener streams consenting speakers’ microphone tracks to OpenAI over WebRTC. GPT-Realtime-Translate streams captions in the listener’s chosen language, alongside the original transcript from GPT-Realtime-Whisper.
+- LiveKit carries meeting audio. Two meeting-wide caption engines are selectable when starting a meeting:
+  - **Soniox + GPT (Default):** Each consenting speaker streams their own microphone once to Soniox (`stt-rt-v6`) over WebSocket, broadcasts live transcripts over LiveKit data channels, and each listener translates into their chosen language via GPT with rolling conversation context.
+  - **OpenAI Realtime (Legacy):** Each listener streams consenting speakers' microphone tracks to OpenAI over WebRTC (`gpt-realtime-translate` + `gpt-realtime-whisper`).
 
 ## Dev Setup
 
@@ -45,6 +47,7 @@ Required environment variables:
 - `LIVEKIT_URL` - Your LiveKit server URL
 - `LIVEKIT_API_KEY` - LiveKit API key
 - `LIVEKIT_API_SECRET` - LiveKit API secret  
-- `OPENAI_API_KEY` - Server key for transcription and translation
+- `OPENAI_API_KEY` - Server key for translation (and legacy OpenAI Realtime captions)
+- `SONIOX_API_KEY` - Server key for the default Soniox + GPT live caption engine
 
-Enable **Transcribe & Translate** when joining. Choose the language you want to read in the lobby or room. In a two-person call, each browser runs one translation session for the other speaker. When alone, you can preview captions from your own microphone. Muting the source microphone or leaving closes its session. The optional server setting `OPENAI_TRANSLATE_MODEL` selects the model for typed chat.
+Enable **Transcribe & Translate** when starting a meeting and pick the caption engine (**Soniox + GPT** by default, or **OpenAI Realtime** as a fallback); the selected engine applies to all participants in that meeting. Choose the language you want to read in the lobby or room. When alone, you can preview captions from your own microphone. Muting your microphone or leaving closes its STT session. Optional server settings: `SONIOX_STT_MODEL` (default `stt-rt-v6`), `OPENAI_TRANSLATE_MODEL` (default `gpt-6-luna`), and `OPENAI_CAPTION_TRANSLATE_MODEL` (defaults to `OPENAI_TRANSLATE_MODEL`).

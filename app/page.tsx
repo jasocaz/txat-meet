@@ -2,6 +2,7 @@
 
 import { useRouter, useSearchParams } from 'next/navigation';
 import React, { Suspense, useState } from 'react';
+import { CAPTION_ENGINES, DEFAULT_CAPTION_ENGINE, type CaptionEngine } from '@/lib/captionEngine';
 import { encodePassphrase, generateRoomId, randomString } from '@/lib/client-utils';
 import styles from '../styles/Home.module.css';
 
@@ -45,26 +46,27 @@ function DemoMeetingTab(props: { label: string }) {
   const router = useRouter();
   const [e2ee, setE2ee] = useState(false);
   const [captionsEnabled, setCaptionsEnabled] = useState(true);
+  const [captionEngine, setCaptionEngine] = useState<CaptionEngine>(DEFAULT_CAPTION_ENGINE);
   const [sharedPassphrase, setSharedPassphrase] = useState(randomString(64));
   const [joinRoomId, setJoinRoomId] = useState('');
   
   const startMeeting = () => {
     const roomId = generateRoomId();
-    if (e2ee) {
-      router.push(`/rooms/${roomId}?captions=${captionsEnabled ? '1' : '0'}#${encodePassphrase(sharedPassphrase)}`);
-    } else {
-      router.push(`/rooms/${roomId}?captions=${captionsEnabled ? '1' : '0'}`);
+    const params = new URLSearchParams({ captions: captionsEnabled ? '1' : '0' });
+    if (captionsEnabled) {
+      params.set('engine', captionEngine);
+      params.set('host', '1');
     }
+    const hash = e2ee ? `#${encodePassphrase(sharedPassphrase)}` : '';
+    router.push(`/rooms/${roomId}?${params.toString()}${hash}`);
   };
 
   const joinMeeting = () => {
     if (!joinRoomId.trim()) return;
     const roomId = joinRoomId.trim();
-    if (e2ee) {
-      router.push(`/rooms/${roomId}?captions=${captionsEnabled ? '1' : '0'}#${encodePassphrase(sharedPassphrase)}`);
-    } else {
-      router.push(`/rooms/${roomId}?captions=${captionsEnabled ? '1' : '0'}`);
-    }
+    const params = new URLSearchParams({ captions: captionsEnabled ? '1' : '0' });
+    const hash = e2ee ? `#${encodePassphrase(sharedPassphrase)}` : '';
+    router.push(`/rooms/${roomId}?${params.toString()}${hash}`);
   };
   return (
     <div className={styles.tabContent}>
@@ -102,6 +104,32 @@ function DemoMeetingTab(props: { label: string }) {
             ></input>
             <label htmlFor="captions-enabled">Transcribe & Translate</label>
           </div>
+          {captionsEnabled && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', paddingLeft: '1.75rem' }}>
+              <label htmlFor="caption-engine" style={{ fontSize: '0.875rem', opacity: 0.85 }}>
+                Caption engine (applies to all participants)
+              </label>
+              <select
+                id="caption-engine"
+                value={captionEngine}
+                onChange={(ev) => setCaptionEngine(ev.target.value as CaptionEngine)}
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: '6px',
+                  background: 'rgba(255,255,255,0.08)',
+                  color: 'inherit',
+                  border: '1px solid rgba(255,255,255,0.2)',
+                  fontSize: '0.9rem',
+                }}
+              >
+                {CAPTION_ENGINES.map((item) => (
+                  <option key={item.value} value={item.value} style={{ background: '#1a1a1a' }}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div style={{ display: 'flex', flexDirection: 'row', gap: '1rem' }}>
             <input
               id="use-e2ee"

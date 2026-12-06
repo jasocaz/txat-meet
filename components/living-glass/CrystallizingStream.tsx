@@ -18,6 +18,7 @@ export function CrystallizingStream({
   onComposerTextChange,
   onComposerSubmit,
   onComposerClose,
+  bottomLiftPx = 0,
 }: {
   items: GlassStreamItem[];
   showOriginal: boolean;
@@ -30,6 +31,7 @@ export function CrystallizingStream({
   onComposerTextChange: (value: string) => void;
   onComposerSubmit: () => void;
   onComposerClose: () => void;
+  bottomLiftPx?: number;
 }) {
   const inputRef = React.useRef<HTMLInputElement | null>(null);
 
@@ -61,7 +63,11 @@ export function CrystallizingStream({
   };
 
   return (
-    <div className={styles.streamZone} aria-live="polite">
+    <div
+      className={styles.streamZone}
+      style={bottomLiftPx > 0 ? { bottom: bottomLiftPx } : undefined}
+      aria-live="polite"
+    >
       {items.map((item) => {
         const isPinned = selectedWord?.turnId === item.id;
         const isEvaporating = item.phase === 'evaporating' && !isPinned;
@@ -229,7 +235,7 @@ export function CrystallizingStream({
             ref={inputRef}
             type="text"
             className={styles.composerInput}
-            placeholder="Type a thought — it translates directly into the stream…"
+            placeholder="Type to translate…"
             value={composerText}
             onChange={(e) => onComposerTextChange(e.target.value)}
             onKeyDown={(e) => {
@@ -239,6 +245,14 @@ export function CrystallizingStream({
               }
             }}
           />
+          <button
+            type="button"
+            className={styles.composerClose}
+            onClick={onComposerClose}
+            aria-label="Close message input"
+          >
+            ✕
+          </button>
           <button
             type="submit"
             className={styles.composerSend}

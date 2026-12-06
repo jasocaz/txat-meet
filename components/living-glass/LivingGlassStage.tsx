@@ -638,7 +638,51 @@ export function LivingGlassStage({
   const [pinnedHeroIdentity, setPinnedHeroIdentity] = React.useState<string | null>(null);
   const [activeSpeakerId, setActiveSpeakerId] = React.useState<string | null>(null);
 
-  // Auto-hide chrome after 3.5s of stillness
+  // Responsive mobile + capability detection
+  const [isMobile, setIsMobile] = React.useState(false);
+  const [canScreenShare, setCanScreenShare] = React.useState(true);
+  const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
+  const [keyboardInset, setKeyboardInset] = React.useState(0);
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mql = window.matchMedia('(max-width: 767px)');
+    const update = () => {
+      setIsMobile(mql.matches);
+      if (!mql.matches) {
+        setMoreMenuOpen(false);
+      }
+    };
+    update();
+    mql.addEventListener?.('change', update);
+    return () => mql.removeEventListener?.('change', update);
+  }, []);
+
+  React.useEffect(() => {
+    if (typeof navigator === 'undefined') return;
+    setCanScreenShare(typeof navigator.mediaDevices?.getDisplayMedia === 'function');
+  }, []);
+
+  React.useEffect(() => {
+    if (!isMobile || typeof window === 'undefined' || !window.visualViewport) {
+      setKeyboardInset(0);
+      return;
+    }
+    const vv = window.visualViewport;
+    const update = () => {
+      const inset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      setKeyboardInset(inset > 80 ? inset : 0);
+    };
+    update();
+    vv.addEventListener('resize', update);
+    vv.addEventListener('scroll', update);
+    return () => {
+      vv.removeEventListener('resize', update);
+      vv.removeEventListener('scroll', update);
+    };
+  }, [isMobile]);
+
+  // Auto-hide chrome after stillness
   const [chromeVisible, setChromeVisible] = React.useState(true);
   const idleTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverChromeRef = React.useRef(false);
@@ -650,8 +694,8 @@ export function LivingGlassStage({
       if (!hoverChromeRef.current) {
         setChromeVisible(false);
       }
-    }, 3500);
-  }, []);
+    }, isMobile ? 4500 : 3500);
+  }, [isMobile]);
 
   React.useEffect(() => {
     bumpChrome();
@@ -860,7 +904,9 @@ export function LivingGlassStage({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (selectedWord) {
+        if (moreMenuOpen) {
+          setMoreMenuOpen(false);
+        } else if (selectedWord) {
           setSelectedWord(null);
         } else if (composerOpen) {
           setComposerOpen(false);
@@ -898,7 +944,7 @@ export function LivingGlassStage({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [selectedWord, composerOpen, veilOpen, bumpChrome]);
+  }, [moreMenuOpen, selectedWord, composerOpen, veilOpen, bumpChrome]);
 
   // Draggable floating self-pill positioning (corner-snapping)
   const [pillPos, setPillPos] = React.useState<{ x: number; y: number } | null>(null);
@@ -910,6 +956,33 @@ export function LivingGlassStage({
     origY: number;
   } | null>(null);
   const pillRef = React.useRef<HTMLDivElement | null>(null);
+
+  // Reset custom PiP position if switching mobile/desktop breakpoints so it snaps cleanly
+  React.useEffect(() => {
+    setPillPos(null);
+  }, [isMobile]);
+
+  // Keep dragged PiP within viewport on orientation/resize changes
+  React.useEffect(() => {
+    if (!pillPos) return;
+    const clamp = () => {
+      const el = pillRef.current;
+      if (!el) return;
+      const edgePad = isMobile ? 12 : 18;
+      const minY = isMobile ? 58 : 68;
+      const maxY = Math.max(minY, window.innerHeight - el.offsetHeight - (isMobile ? 96 : 92));
+      setPillPos((curr) =>
+        curr
+          ? {
+              x: Math.max(edgePad, Math.min(window.innerWidth - el.offsetWidth - edgePad, curr.x)),
+              y: Math.max(minY, Math.min(maxY, curr.y)),
+            }
+          : null,
+      );
+    };
+    window.addEventListener('resize', clamp);
+    return () => window.removeEventListener('resize', clamp);
+  }, [pillPos, isMobile]);
 
   const onPillPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = pillRef.current;
@@ -929,14 +1002,14 @@ export function LivingGlassStage({
     const d = dragRef.current;
     const el = pillRef.current;
     if (!d || !el || d.pointerId !== e.pointerId) return;
+    const edgePad = isMobile ? 10 : 12;
+    const minY = isMobile ? 56 : 68;
+    const maxY = Math.max(minY, window.innerHeight - el.offsetHeight - (isMobile ? 92 : 88));
     const nextX = Math.max(
-      12,
-      Math.min(window.innerWidth - el.offsetWidth - 12, d.origX + (e.clientX - d.startX)),
+      edgePad,
+      Math.min(window.innerWidth - el.offsetWidth - edgePad, d.origX + (e.clientX - d.startX)),
     );
-    const nextY = Math.max(
-      68,
-      Math.min(window.innerHeight - el.offsetHeight - 88, d.origY + (e.clientY - d.startY)),
-    );
+    const nextY = Math.max(minY, Math.min(maxY, d.origY + (e.clientY - d.startY)));
     setPillPos({ x: nextX, y: nextY });
   };
 
@@ -950,10 +1023,13 @@ export function LivingGlassStage({
     } catch {}
     // Gentle horizontal edge snap
     const rect = el.getBoundingClientRect();
+    const edgePad = isMobile ? 12 : 18;
+    const minY = isMobile ? 58 : 70;
+    const maxY = Math.max(minY, window.innerHeight - rect.height - (isMobile ? 96 : 92));
     const snapLeft = rect.left + rect.width / 2 < window.innerWidth / 2;
     setPillPos({
-      x: snapLeft ? 18 : Math.max(18, window.innerWidth - rect.width - 18),
-      y: Math.max(70, Math.min(window.innerHeight - rect.height - 92, rect.top)),
+      x: snapLeft ? edgePad : Math.max(edgePad, window.innerWidth - rect.width - edgePad),
+      y: Math.max(minY, Math.min(maxY, rect.top)),
     });
   };
 
@@ -1111,8 +1187,8 @@ export function LivingGlassStage({
   }, [speechBuckets, selfEchoTurns, isSolo, localParticipant, typedItems, now, selectedWord?.turnId]);
 
   const visibleStageItems = React.useMemo(
-    () => getVisibleStageItems(fullTimeline, 3),
-    [fullTimeline],
+    () => getVisibleStageItems(fullTimeline, isMobile ? 2 : 3),
+    [fullTimeline, isMobile],
   );
 
   // Select hero video track & secondary participants
@@ -1165,9 +1241,13 @@ export function LivingGlassStage({
     !isMicrophoneEnabled ||
     composerOpen ||
     veilOpen ||
+    moreMenuOpen ||
     Boolean(selectedWord) ||
     Boolean(captionError) ||
     isSolo;
+
+  const showScreenShareBtn = (!isMobile && canScreenShare) || isScreenShareEnabled;
+  const hideDockForKeyboard = isMobile && composerOpen && keyboardInset > 0;
 
   const handleCopyLink = () => {
     try {
@@ -1191,9 +1271,9 @@ export function LivingGlassStage({
       ? styles.statusLive
       : styles.statusConnecting;
 
-  const pillPositionStyle: React.CSSProperties = pillPos
+  const pillPositionStyle: React.CSSProperties | undefined = pillPos
     ? { left: pillPos.x, top: pillPos.y }
-    : { right: 20, bottom: 98 };
+    : undefined;
 
   return (
     <div
@@ -1305,40 +1385,59 @@ export function LivingGlassStage({
       {/* Top Whisper Bar */}
       <header
         className={`${styles.topBar} ${!forceChromeVisible ? styles.chromeHidden : ''}`}
-        onMouseEnter={() => {
-          hoverChromeRef.current = true;
+        onPointerEnter={(e) => {
+          if (e.pointerType === 'mouse') hoverChromeRef.current = true;
         }}
-        onMouseLeave={() => {
-          hoverChromeRef.current = false;
-          bumpChrome();
+        onPointerLeave={(e) => {
+          if (e.pointerType === 'mouse') {
+            hoverChromeRef.current = false;
+            bumpChrome();
+          }
         }}
       >
         <div className={styles.topLeft}>
-          <div className={styles.brandMark}>
+          <div
+            className={`${styles.brandMark} ${captionsEnabled ? styles.desktopOnlyInline : ''}`}
+          >
             <span className={styles.brandDot} />
             <span>Txat</span>
           </div>
 
           {captionsEnabled && (
             <div
-              className={styles.glassPill}
+              className={`${styles.glassPill} ${styles.langPill}`}
               title={captionError || captionStatus}
-              style={{ cursor: 'default' }}
             >
               <span className={`${styles.statusDot} ${statusDotClass}`} />
               <span className={styles.langLabel}>Read in</span>
-              <select
-                aria-label="Your language (read captions in)"
-                className={styles.langSelect}
-                value={language}
-                onChange={(e) => handleLanguageChange(e.target.value)}
-              >
-                {captionLanguages.map(([code, label]) => (
-                  <option key={code} value={code}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+              <span className={styles.langSelectWrap}>
+                <select
+                  aria-label="Your language (read captions in)"
+                  className={styles.langSelect}
+                  value={language}
+                  onChange={(e) => handleLanguageChange(e.target.value)}
+                >
+                  {captionLanguages.map(([code, label]) => (
+                    <option key={code} value={code}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                <svg
+                  className={styles.langChevron}
+                  width="12"
+                  height="12"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </span>
             </div>
           )}
 
@@ -1348,18 +1447,21 @@ export function LivingGlassStage({
               className={`${styles.glassPill} ${styles.glassPillActive}`}
               onClick={() => setAttempt((n) => n + 1)}
             >
-              Retry captions
+              Retry<span className={styles.desktopOnlyText}> captions</span>
             </button>
           )}
 
-          <StartAudio label="Enable audio" className={styles.glassPill} />
+          <StartAudio
+            label={isMobile ? 'Audio' : 'Enable audio'}
+            className={styles.glassPill}
+          />
         </div>
 
         <div className={styles.topRight}>
           {captionsEnabled && (
             <button
               type="button"
-              className={`${styles.glassPill} ${showOriginal ? styles.glassPillActive : ''}`}
+              className={`${styles.glassPill} ${styles.desktopOnlyInline} ${showOriginal ? styles.glassPillActive : ''}`}
               onClick={() => setShowOriginal((v) => !v)}
               title="Toggle original spoken line under translation"
             >
@@ -1367,20 +1469,166 @@ export function LivingGlassStage({
             </button>
           )}
 
-          <button type="button" className={styles.glassPill} onClick={handleCopyLink}>
+          <button
+            type="button"
+            className={`${styles.glassPill} ${styles.desktopOnlyInline}`}
+            onClick={handleCopyLink}
+          >
             {copiedLink ? 'Link copied ✓' : 'Copy link'}
           </button>
 
           <button
             type="button"
-            className={styles.glassPill}
+            className={`${styles.glassPill} ${styles.desktopOnlyInline}`}
             onClick={onSwitchToClassic}
             title="Switch back to classic grid view"
           >
             Classic
           </button>
+
+          {/* Compact Mobile Controls */}
+          <button
+            type="button"
+            className={`${styles.glassIconBtn} ${styles.mobileOnlyInline} ${copiedLink ? styles.glassIconBtnSuccess : ''}`}
+            onClick={handleCopyLink}
+            aria-label={copiedLink ? 'Link copied' : 'Copy invite link'}
+            title={copiedLink ? 'Link copied' : 'Copy invite link'}
+          >
+            {copiedLink ? (
+              <svg
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            ) : (
+              <svg
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+              </svg>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={`${styles.glassIconBtn} ${styles.mobileOnlyInline} ${moreMenuOpen ? styles.glassPillActive : ''}`}
+            onClick={() => setMoreMenuOpen((v) => !v)}
+            aria-label="More meeting options"
+            aria-expanded={moreMenuOpen}
+            aria-haspopup="menu"
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="12" cy="12" r="1" />
+              <circle cx="19" cy="12" r="1" />
+              <circle cx="5" cy="12" r="1" />
+            </svg>
+          </button>
         </div>
       </header>
+
+      {/* Mobile Overflow Menu */}
+      {moreMenuOpen && (
+        <>
+          <div
+            className={styles.moreMenuBackdrop}
+            onClick={() => setMoreMenuOpen(false)}
+          />
+          <div
+            className={styles.moreMenu}
+            role="menu"
+            aria-label="Meeting options"
+          >
+            <div className={styles.moreMenuHeader}>
+              <span className={styles.moreMenuBrand}>
+                <span className={styles.brandDot} />
+                Txat
+              </span>
+              <span className={styles.moreMenuStatus}>
+                {captionError || captionStatus}
+              </span>
+            </div>
+
+            {captionsEnabled && (
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={showOriginal}
+                className={styles.moreMenuItem}
+                onClick={() => setShowOriginal((v) => !v)}
+              >
+                <span>Show original text</span>
+                <span
+                  className={`${styles.moreMenuToggle} ${showOriginal ? styles.moreMenuToggleOn : ''}`}
+                >
+                  <span className={styles.moreMenuToggleKnob} />
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.moreMenuItem}
+              onClick={() => {
+                handleCopyLink();
+                setTimeout(() => setMoreMenuOpen(false), 600);
+              }}
+            >
+              <span>{copiedLink ? 'Invite link copied ✓' : 'Copy invite link'}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.moreMenuItem}
+              onClick={() => {
+                setMoreMenuOpen(false);
+                onSwitchToClassic();
+              }}
+            >
+              <span>Classic grid view</span>
+            </button>
+
+            {captionError && (
+              <button
+                type="button"
+                role="menuitem"
+                className={`${styles.moreMenuItem} ${styles.moreMenuItemAccent}`}
+                onClick={() => {
+                  setAttempt((n) => n + 1);
+                  setMoreMenuOpen(false);
+                }}
+              >
+                <span>Retry captions</span>
+              </button>
+            )}
+          </div>
+        </>
+      )}
 
       {/* Secondary Participants Strip (3+ participants or screen share) */}
       {secondaryRemotes.length > 0 && (
@@ -1424,6 +1672,8 @@ export function LivingGlassStage({
           ref={pillRef}
           className={[
             styles.selfPill,
+            !pillPos ? styles.selfPillDefault : '',
+            !pillPos && secondaryRemotes.length > 0 ? styles.selfPillBelowStrip : '',
             comprehensionState === 'translating' ? styles.selfPillTranslating : '',
             comprehensionState === 'landed' ? styles.selfPillLanded : '',
           ]
@@ -1443,7 +1693,13 @@ export function LivingGlassStage({
             </div>
           )}
           <div className={styles.selfPillBadge}>
-            <span className={styles.selfPillLabel}>
+            <span
+              className={`${styles.selfPillLabel} ${
+                isMobile && (comprehensionState === 'translating' || comprehensionState === 'landed')
+                  ? styles.selfPillLabelHiddenMobile
+                  : ''
+              }`}
+            >
               {isMicrophoneEnabled ? 'You' : 'Muted'}
             </span>
             {comprehensionState === 'translating' && (
@@ -1474,6 +1730,7 @@ export function LivingGlassStage({
           onComposerTextChange={setComposerText}
           onComposerSubmit={handleSendTyped}
           onComposerClose={() => setComposerOpen(false)}
+          bottomLiftPx={composerOpen && keyboardInset > 0 ? keyboardInset + 12 : 0}
         />
       )}
 
@@ -1489,13 +1746,15 @@ export function LivingGlassStage({
       {/* Bottom Floating Glass Dock */}
       <nav
         aria-label="Meeting controls"
-        className={`${styles.dock} ${!forceChromeVisible ? styles.chromeHiddenBottom : ''}`}
-        onMouseEnter={() => {
-          hoverChromeRef.current = true;
+        className={`${styles.dock} ${!forceChromeVisible || hideDockForKeyboard ? styles.chromeHiddenBottom : ''}`}
+        onPointerEnter={(e) => {
+          if (e.pointerType === 'mouse') hoverChromeRef.current = true;
         }}
-        onMouseLeave={() => {
-          hoverChromeRef.current = false;
-          bumpChrome();
+        onPointerLeave={(e) => {
+          if (e.pointerType === 'mouse') {
+            hoverChromeRef.current = false;
+            bumpChrome();
+          }
         }}
       >
         <button
@@ -1544,19 +1803,21 @@ export function LivingGlassStage({
           )}
         </button>
 
-        <button
-          type="button"
-          className={`${styles.dockBtn} ${isScreenShareEnabled ? styles.dockBtnActive : ''}`}
-          onClick={() => localParticipant.setScreenShareEnabled(!isScreenShareEnabled)}
-          aria-label={isScreenShareEnabled ? 'Stop sharing screen' : 'Share screen'}
-          title={isScreenShareEnabled ? 'Stop sharing screen' : 'Share screen'}
-        >
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <rect width="20" height="14" x="2" y="3" rx="2" />
-            <line x1="8" x2="16" y1="21" y2="21" />
-            <line x1="12" x2="12" y1="17" y2="21" />
-          </svg>
-        </button>
+        {showScreenShareBtn && (
+          <button
+            type="button"
+            className={`${styles.dockBtn} ${isScreenShareEnabled ? styles.dockBtnActive : ''}`}
+            onClick={() => localParticipant.setScreenShareEnabled(!isScreenShareEnabled)}
+            aria-label={isScreenShareEnabled ? 'Stop sharing screen' : 'Share screen'}
+            title={isScreenShareEnabled ? 'Stop sharing screen' : 'Share screen'}
+          >
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect width="20" height="14" x="2" y="3" rx="2" />
+              <line x1="8" x2="16" y1="21" y2="21" />
+              <line x1="12" x2="12" y1="17" y2="21" />
+            </svg>
+          </button>
+        )}
 
         <span className={styles.dockDivider} />
 

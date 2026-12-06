@@ -82,19 +82,27 @@ export function PageClientImpl(props: {
   const [connectionDetails, setConnectionDetails] = React.useState<ConnectionDetails | undefined>(
     undefined,
   );
-  const [preJoinUiMode, setPreJoinUiMode] = React.useState<'glass' | 'classic'>(() =>
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('ui') === 'classic'
-      ? 'classic'
-      : 'glass',
-  );
-  const preJoinCaptionsEnabled =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('captions') === '1';
-  const preJoinUrlEngine =
-    typeof window !== 'undefined'
-      ? parseCaptionEngine(new URLSearchParams(window.location.search).get('engine'))
-      : undefined;
+  const [preJoinUiMode, setPreJoinUiMode] = React.useState<'glass' | 'classic'>('glass');
+  const [preJoinTargetLang, setPreJoinTargetLang] = React.useState<string>('en');
+  const [preJoinCaptionsEnabled, setPreJoinCaptionsEnabled] = React.useState(false);
+  const [preJoinUrlEngine, setPreJoinUrlEngine] =
+    React.useState<ReturnType<typeof parseCaptionEngine>>(undefined);
+
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('ui') === 'classic') {
+      setPreJoinUiMode('classic');
+    }
+    setPreJoinCaptionsEnabled(params.get('captions') === '1');
+    setPreJoinUrlEngine(parseCaptionEngine(params.get('engine')));
+    const savedLang =
+      (window as any).__txat_target_lang ||
+      params.get('target') ||
+      (typeof localStorage !== 'undefined' ? localStorage.getItem('txat_target_lang') : null);
+    if (savedLang) {
+      setPreJoinTargetLang(savedLang);
+    }
+  }, []);
 
   const handlePreJoinSubmit = React.useCallback(async (values: LocalUserChoices) => {
     setPreJoinChoices(values);
@@ -127,18 +135,40 @@ export function PageClientImpl(props: {
   const handlePreJoinError = React.useCallback((e: any) => console.error(e), []);
 
   return (
-    <main data-lk-theme="default" style={{ height: '100%' }}>
+    <main data-lk-theme="default" style={{ height: '100dvh', width: '100%' }}>
       {connectionDetails === undefined || preJoinChoices === undefined ? (
-        <div style={{ display: 'grid', placeItems: 'center', height: '100%' }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            height: '100%',
+            width: '100%',
+            overflowY: 'auto',
+            WebkitOverflowScrolling: 'touch',
+            padding:
+              'max(16px, calc(env(safe-area-inset-top) + 8px)) 16px max(24px, calc(env(safe-area-inset-bottom) + 12px))',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+              alignItems: 'center',
+              width: '100%',
+              maxWidth: 460,
+              margin: 'auto',
+            }}
+          >
             {/* Header logo to match home page */}
-            <div className="header" style={{ display: 'flex', justifyContent: 'center', marginBottom: 8 }}>
+            <div className="header" style={{ display: 'flex', justifyContent: 'center', marginBottom: 4 }}>
               <h1
                 aria-label="Txat"
                 style={{
                   fontFamily: 'ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial',
                   fontWeight: 600,
-                  fontSize: '2rem',
+                  fontSize: '1.85rem',
                   letterSpacing: '0.02em',
                   color: '#ff6b5f',
                   margin: 0,
@@ -153,27 +183,73 @@ export function PageClientImpl(props: {
               onError={handlePreJoinError}
             />
             {/* Language & UI selectors on pre-join */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center' }}>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <label htmlFor="target-lang-prejoin">Your language (read in)</label>
-                <select id="target-lang-prejoin" defaultValue={(typeof window !== 'undefined' ? ((window as any).__txat_target_lang || new URLSearchParams(window.location.search).get('target') || (typeof localStorage !== 'undefined' ? localStorage.getItem('txat_target_lang') : null)) : null) ?? 'en'} style={{ padding: '4px 8px' }}>
-                  {captionLanguages.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+                alignItems: 'stretch',
+                width: '100%',
+                maxWidth: 360,
+                padding: '12px 14px',
+                borderRadius: 14,
+                background: 'rgba(255, 255, 255, 0.04)',
+                border: '1px solid rgba(255, 255, 255, 0.1)',
+              }}
+            >
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
+                <label htmlFor="target-lang-prejoin" style={{ fontSize: 14, opacity: 0.85, whiteSpace: 'nowrap' }}>
+                  Read captions in
+                </label>
+                <select
+                  id="target-lang-prejoin"
+                  value={preJoinTargetLang}
+                  onChange={(e) => setPreJoinTargetLang(e.target.value)}
+                  style={{
+                    padding: '7px 10px',
+                    borderRadius: 10,
+                    background: 'rgba(255, 255, 255, 0.08)',
+                    color: '#fff',
+                    border: '1px solid rgba(255, 255, 255, 0.16)',
+                    fontSize: 16,
+                    maxWidth: '58%',
+                  }}
+                >
+                  {captionLanguages.map(([code, name]) => (
+                    <option key={code} value={code} style={{ background: '#14151a', color: '#fff' }}>
+                      {name}
+                    </option>
+                  ))}
                 </select>
               </div>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
-                <label htmlFor="ui-mode-prejoin" style={{ opacity: 0.85 }}>Interface</label>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
+                <label htmlFor="ui-mode-prejoin" style={{ fontSize: 14, opacity: 0.85, whiteSpace: 'nowrap' }}>
+                  Interface
+                </label>
                 <select
                   id="ui-mode-prejoin"
                   value={preJoinUiMode}
                   onChange={(e) => setPreJoinUiMode(e.target.value as 'glass' | 'classic')}
-                  style={{ padding: '4px 8px' }}
+                  style={{
+                    padding: '7px 10px',
+                    borderRadius: 10,
+                    background: 'rgba(255, 255, 255, 0.08)',
+                    color: '#fff',
+                    border: '1px solid rgba(255, 255, 255, 0.16)',
+                    fontSize: 16,
+                    maxWidth: '58%',
+                  }}
                 >
-                  <option value="glass">Living Glass (Default)</option>
-                  <option value="classic">Classic Grid</option>
+                  <option value="glass" style={{ background: '#14151a', color: '#fff' }}>
+                    Living Glass
+                  </option>
+                  <option value="classic" style={{ background: '#14151a', color: '#fff' }}>
+                    Classic Grid
+                  </option>
                 </select>
               </div>
               {preJoinCaptionsEnabled && preJoinUrlEngine && (
-                <div style={{ fontSize: 12, opacity: 0.72 }}>
+                <div style={{ fontSize: 12, opacity: 0.65, textAlign: 'center' }}>
                   Caption engine: {getCaptionEngineLabel(preJoinUrlEngine)}
                 </div>
               )}

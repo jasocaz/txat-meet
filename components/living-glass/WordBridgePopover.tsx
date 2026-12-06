@@ -81,10 +81,13 @@ export function WordBridgePopover({
     targetLanguage,
   ]);
 
-  // Compute clamped viewport position near tapped word
-  const positionStyle = React.useMemo((): React.CSSProperties => {
+  // Compute clamped viewport position near tapped word on desktop; CSS bottom sheet handles mobile
+  const positionStyle = React.useMemo((): React.CSSProperties | undefined => {
     if (typeof window === 'undefined') {
       return { left: '50%', top: '30%', transform: 'translateX(-50%)' };
+    }
+    if (window.innerWidth < 768) {
+      return undefined;
     }
     const cardWidth = Math.min(360, window.innerWidth - 28);
     const centerX = selection.anchorRect.left + selection.anchorRect.width / 2;
@@ -124,6 +127,7 @@ export function WordBridgePopover({
         role="dialog"
         aria-label={`Word bridge for ${selection.word}`}
       >
+        <div className={styles.popoverHandle} aria-hidden="true" />
         <div className={styles.popoverHeader}>
           <div>
             <div className={styles.popoverWord}>{selection.word}</div>

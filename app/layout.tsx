@@ -42,10 +42,18 @@ export const metadata: Metadata = {
       { rel: 'mask-icon', url: '/images/livekit-safari-pinned-tab.svg', color: '#070707' },
     ],
   },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'Txat',
+  },
 };
 
 export const viewport: Viewport = {
-  themeColor: '#070707',
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  themeColor: '#050507',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

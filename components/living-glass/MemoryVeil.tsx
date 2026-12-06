@@ -58,13 +58,20 @@ export function MemoryVeil({
         <div className={styles.veilTitle}>
           <span>Memory Veil</span>
           <span className={styles.veilCount}>
-            {items.length} {items.length === 1 ? 'turn' : 'turns'} · tap any word to bridge
+            {items.length} {items.length === 1 ? 'turn' : 'turns'}
+            <span className={styles.desktopOnlyText}> · tap any word to bridge</span>
           </span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className={styles.veilActions}>
           {items.length > 0 && (
             <button type="button" className={styles.glassPill} onClick={handleCopyAll}>
-              {copied ? 'Copied ✓' : 'Copy transcript'}
+              {copied ? (
+                'Copied ✓'
+              ) : (
+                <>
+                  Copy<span className={styles.desktopOnlyText}> transcript</span>
+                </>
+              )}
             </button>
           )}
           <button type="button" className={styles.glassPill} onClick={onClose}>
@@ -76,8 +83,8 @@ export function MemoryVeil({
       <div ref={bodyRef} className={styles.veilBody}>
         {items.length === 0 ? (
           <div className={styles.veilEmpty}>
-            Spoken and typed turns appear here as a shared bilingual memory. Scroll up or press
-            Space any time to peek back.
+            Spoken and typed turns appear here as a shared bilingual memory. Tap any word to bridge
+            nuance.
           </div>
         ) : (
           items.map((item) => {

@@ -78,26 +78,26 @@ function DemoMeetingTab(props: { label: string }) {
   return (
     <div className={styles.tabContent}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-        <button style={{ marginTop: '1rem' }} className="lk-button" onClick={startMeeting}>
+        <button style={{ marginTop: '0.25rem', minHeight: '44px' }} className="lk-button" onClick={startMeeting}>
           Start Meeting
         </button>
-        
-        <div style={{ display: 'flex', flexDirection: 'row', gap: '0.5rem', alignItems: 'center' }}>
+
+        <div className={styles.joinRow}>
           <input
             type="text"
             placeholder="Enter meeting ID"
             value={joinRoomId}
             onChange={(e) => setJoinRoomId(e.target.value)}
-            style={{ flex: 1, padding: '8px 12px', borderRadius: '4px', border: '1px solid #ccc' }}
-            onKeyPress={(e) => e.key === 'Enter' && joinMeeting()}
+            className={styles.joinInput}
+            onKeyDown={(e) => e.key === 'Enter' && joinMeeting()}
           />
-          <button 
-            className="lk-button" 
+          <button
+            className="lk-button"
             onClick={joinMeeting}
             disabled={!joinRoomId.trim()}
-            style={{ padding: '8px 16px' }}
+            style={{ padding: '10px 16px', minHeight: '44px', flexShrink: 0 }}
           >
-            Join Meeting
+            Join
           </button>
         </div>
         
@@ -120,14 +120,7 @@ function DemoMeetingTab(props: { label: string }) {
                 id="caption-engine"
                 value={captionEngine}
                 onChange={(ev) => setCaptionEngine(ev.target.value as CaptionEngine)}
-                style={{
-                  padding: '6px 10px',
-                  borderRadius: '6px',
-                  background: 'rgba(255,255,255,0.08)',
-                  color: 'inherit',
-                  border: '1px solid rgba(255,255,255,0.2)',
-                  fontSize: '0.9rem',
-                }}
+                className={styles.selectControl}
               >
                 {CAPTION_ENGINES.map((item) => (
                   <option key={item.value} value={item.value} style={{ background: '#1a1a1a' }}>
@@ -145,14 +138,7 @@ function DemoMeetingTab(props: { label: string }) {
               id="ui-mode"
               value={uiMode}
               onChange={(ev) => setUiMode(ev.target.value as 'glass' | 'classic')}
-              style={{
-                padding: '6px 10px',
-                borderRadius: '6px',
-                background: 'rgba(255,255,255,0.08)',
-                color: 'inherit',
-                border: '1px solid rgba(255,255,255,0.2)',
-                fontSize: '0.9rem',
-              }}
+              className={styles.selectControl}
             >
               <option value="glass" style={{ background: '#1a1a1a' }}>
                 Living Glass (Default)
@@ -268,26 +254,28 @@ export default function Page() {
   return (
     <>
       <main className={styles.main} data-lk-theme="default">
-        <div className="header" style={{ display: 'flex', justifyContent: 'center', marginBottom: '1rem' }}>
-          <h1
-            aria-label="Txat - Meet"
-            style={{
-              fontFamily: 'ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial',
-              fontWeight: 300,
-              fontSize: '2.25rem',
-              lineHeight: '2.5rem',
-              letterSpacing: '-0.025em',
-              color: '#ffffff',
-              margin: 0,
-            }}
-          >
-            Txat - <span style={{ color: '#ff6b5f' }}>Meet</span>
-          </h1>
+        <div className={styles.inner}>
+          <div className="header" style={{ display: 'flex', justifyContent: 'center', marginBottom: '0.25rem' }}>
+            <h1
+              aria-label="Txat - Meet"
+              style={{
+                fontFamily: 'ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial',
+                fontWeight: 300,
+                fontSize: '2.25rem',
+                lineHeight: '2.5rem',
+                letterSpacing: '-0.025em',
+                color: '#ffffff',
+                margin: 0,
+              }}
+            >
+              Txat - <span style={{ color: '#ff6b5f' }}>Meet</span>
+            </h1>
+          </div>
+          {/* Show Demo content directly without tab selector */}
+          <Suspense fallback="Loading">
+            <DemoMeetingTab label="Demo" />
+          </Suspense>
         </div>
-        {/* Show Demo content directly without tab selector */}
-        <Suspense fallback="Loading">
-          <DemoMeetingTab label="Demo" />
-        </Suspense>
       </main>
       {/* Footer removed */}
     </>

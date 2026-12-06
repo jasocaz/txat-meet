@@ -29,9 +29,9 @@ it.each(['en', 'es'])('streams both transcripts for the listener target %s', asy
   expect(fetch.mock.calls[1][1].headers.Authorization).toBe('Bearer short-lived');
   channel.onopen();
   for (const [type, delta] of [['input', 'Hola'], ['output', 'Good'], ['output', ' morning']]) {
-    channel.onmessage({ data: JSON.stringify({ type: 'session.' + type + '_transcript.delta', delta }) });
+    channel.onmessage({ data: JSON.stringify({ type: 'session.' + type + '_transcript.delta', delta, elapsed_ms: 800 }) });
   }
-  expect(callbacks.onDelta.mock.calls).toEqual([['source', 'Hola'], ['translation', 'Good'], ['translation', ' morning']]);
+  expect(callbacks.onDelta.mock.calls).toEqual([['source', 'Hola', 800], ['translation', 'Good', 800], ['translation', ' morning', 800]]);
   close();
   channel.onclose();
   expect(peer.close).toHaveBeenCalledOnce();

@@ -1,7 +1,7 @@
 export type TranscriptSide = 'source' | 'translation';
 
 export function startCaptionSession(track: MediaStreamTrack, language: string, callbacks: {
-  onDelta: (side: TranscriptSide, delta: string) => void;
+  onDelta: (side: TranscriptSide, delta: string, at: number) => void;
   onLive: () => void;
   onError: (message: string) => void;
 }) {
@@ -27,14 +27,18 @@ export function startCaptionSession(track: MediaStreamTrack, language: string, c
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'failed') fail('Caption connection failed.');
     };
+    let clockOffset = -performance.now();
     channel.onmessage = ({ data }) => {
       if (signal.aborted) return;
       let event;
       try { event = JSON.parse(data); } catch { return; }
       if (event.type === 'error') return fail(event.error?.message || 'Live caption error.');
       if (typeof event.delta !== 'string') return;
-      if (event.type === 'session.input_transcript.delta') callbacks.onDelta('source', event.delta);
-      if (event.type === 'session.output_transcript.delta') callbacks.onDelta('translation', event.delta);
+      const now = performance.now();
+      if (Number.isFinite(event.elapsed_ms)) clockOffset = event.elapsed_ms - now;
+      const at = Number.isFinite(event.elapsed_ms) ? event.elapsed_ms : now + clockOffset;
+      if (event.type === 'session.input_transcript.delta') callbacks.onDelta('source', event.delta, at);
+      if (event.type === 'session.output_transcript.delta') callbacks.onDelta('translation', event.delta, at);
     };
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);

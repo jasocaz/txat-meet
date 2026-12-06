@@ -34,6 +34,7 @@ import { useRouter } from 'next/navigation';
 import { createPortal } from 'react-dom';
 import { useSetupE2EE } from '@/lib/useSetupE2EE';
 import { useLowCPUOptimizer } from '@/lib/usePerfomanceOptimiser';
+import { appendCaption, type CaptionTurn } from '@/lib/captionTurns';
 import { startCaptionSession } from '@/lib/startCaptionSession';
 import { captionLanguages } from '@/lib/captionLanguages';
 
@@ -662,14 +663,13 @@ function SpeakerCaptions({ identity, track, language, sessionKey, report }: {
   identity: string; track: MediaStreamTrack; language: string; sessionKey: string;
   report: (key: string, status?: string) => void;
 }) {
-  const [lines, setLines] = React.useState({ source: '', translation: '' });
+  const [turns, setTurns] = React.useState<CaptionTurn[]>([]);
   React.useEffect(() => {
+    setTurns([]);
     const close = startCaptionSession(track, language, {
       onLive: () => report(sessionKey, 'live'),
       onError: message => report(sessionKey, message),
-      onDelta: (side, delta) => setLines(prev => ({
-        ...prev, [side]: (prev[side] + delta).slice(-1800),
-      })),
+      onDelta: (side, delta, at) => setTurns(prev => appendCaption(prev, side, delta, at)),
     });
     return () => { close(); report(sessionKey); };
   }, [track, language, sessionKey, report]);
@@ -755,7 +755,7 @@ function SpeakerCaptions({ identity, track, language, sessionKey, report }: {
     } else {
       setShowJump(true);
     }
-  }, [lines]);
+  }, [turns]);
 
   const isLocal = participants.some((p) => p.identity === identity && p.isLocal);
   const bubbleBg = isLocal ? 'rgba(0,122,255,0.75)' : 'rgba(60,60,67,0.75)';
@@ -788,13 +788,13 @@ function SpeakerCaptions({ identity, track, language, sessionKey, report }: {
           padding: '4px 0',
         }}
       >
-        {(lines.source || lines.translation) && <div style={{
+        {turns.map(turn => <div key={turn.start} data-caption-turn style={{
           background: bubbleBg, borderRadius: bubbleRadius, padding: '8px 14px',
           maxWidth: '88%', color: 'white', lineHeight: 1.45, whiteSpace: 'pre-wrap',
         }}>
-          <div style={{ fontSize: 13, opacity: 0.8 }}>{lines.source}</div>
-          <div lang={language} style={{ fontSize: isDesktop ? 15 : 14, fontWeight: 600 }}>{lines.translation}</div>
-        </div>}
+          <div style={{ fontSize: 13, opacity: 0.8 }}>{turn.source}</div>
+          <div lang={language} style={{ fontSize: isDesktop ? 15 : 14, fontWeight: 600 }}>{turn.translation.map(part => part.text).join('')}</div>
+        </div>)}
       </div>
       {showJump && (
         <button

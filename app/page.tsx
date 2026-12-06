@@ -47,6 +47,7 @@ function DemoMeetingTab(props: { label: string }) {
   const [e2ee, setE2ee] = useState(false);
   const [captionsEnabled, setCaptionsEnabled] = useState(true);
   const [captionEngine, setCaptionEngine] = useState<CaptionEngine>(DEFAULT_CAPTION_ENGINE);
+  const [uiMode, setUiMode] = useState<'glass' | 'classic'>('glass');
   const [sharedPassphrase, setSharedPassphrase] = useState(randomString(64));
   const [joinRoomId, setJoinRoomId] = useState('');
   
@@ -57,6 +58,9 @@ function DemoMeetingTab(props: { label: string }) {
       params.set('engine', captionEngine);
       params.set('host', '1');
     }
+    if (uiMode === 'classic') {
+      params.set('ui', 'classic');
+    }
     const hash = e2ee ? `#${encodePassphrase(sharedPassphrase)}` : '';
     router.push(`/rooms/${roomId}?${params.toString()}${hash}`);
   };
@@ -65,6 +69,9 @@ function DemoMeetingTab(props: { label: string }) {
     if (!joinRoomId.trim()) return;
     const roomId = joinRoomId.trim();
     const params = new URLSearchParams({ captions: captionsEnabled ? '1' : '0' });
+    if (uiMode === 'classic') {
+      params.set('ui', 'classic');
+    }
     const hash = e2ee ? `#${encodePassphrase(sharedPassphrase)}` : '';
     router.push(`/rooms/${roomId}?${params.toString()}${hash}`);
   };
@@ -130,6 +137,31 @@ function DemoMeetingTab(props: { label: string }) {
               </select>
             </div>
           )}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+            <label htmlFor="ui-mode" style={{ fontSize: '0.875rem', opacity: 0.85 }}>
+              Meeting interface
+            </label>
+            <select
+              id="ui-mode"
+              value={uiMode}
+              onChange={(ev) => setUiMode(ev.target.value as 'glass' | 'classic')}
+              style={{
+                padding: '6px 10px',
+                borderRadius: '6px',
+                background: 'rgba(255,255,255,0.08)',
+                color: 'inherit',
+                border: '1px solid rgba(255,255,255,0.2)',
+                fontSize: '0.9rem',
+              }}
+            >
+              <option value="glass" style={{ background: '#1a1a1a' }}>
+                Living Glass (Default)
+              </option>
+              <option value="classic" style={{ background: '#1a1a1a' }}>
+                Classic Grid
+              </option>
+            </select>
+          </div>
           <div style={{ display: 'flex', flexDirection: 'row', gap: '1rem' }}>
             <input
               id="use-e2ee"

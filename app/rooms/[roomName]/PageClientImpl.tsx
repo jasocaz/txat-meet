@@ -36,10 +36,20 @@ import { useSetupE2EE } from '@/lib/useSetupE2EE';
 import { useLowCPUOptimizer } from '@/lib/usePerfomanceOptimiser';
 import { appendCaption, type CaptionTurn } from '@/lib/captionTurns';
 import {
+  buildShareMeetingUrl,
+  DEFAULT_CAPTION_ENGINE,
   getCaptionEngineLabel,
   parseCaptionEngine,
   resolveRoomCaptionEngine,
 } from '@/lib/captionEngine';
+import {
+  createCaptionEchoBroadcaster,
+  languageShortName,
+  useSelfEchoTurns,
+  type CaptionEchoPacket,
+  type SelfEchoTurn,
+} from '@/lib/captionEcho';
+import { LivingGlassStage } from '@/components/living-glass/LivingGlassStage';
 import {
   CAPTION_DATA_TOPIC,
   createCaptionTranslator,
@@ -72,6 +82,19 @@ export function PageClientImpl(props: {
   const [connectionDetails, setConnectionDetails] = React.useState<ConnectionDetails | undefined>(
     undefined,
   );
+  const [preJoinUiMode, setPreJoinUiMode] = React.useState<'glass' | 'classic'>(() =>
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('ui') === 'classic'
+      ? 'classic'
+      : 'glass',
+  );
+  const preJoinCaptionsEnabled =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('captions') === '1';
+  const preJoinUrlEngine =
+    typeof window !== 'undefined'
+      ? parseCaptionEngine(new URLSearchParams(window.location.search).get('engine'))
+      : undefined;
 
   const handlePreJoinSubmit = React.useCallback(async (values: LocalUserChoices) => {
     setPreJoinChoices(values);
@@ -129,12 +152,31 @@ export function PageClientImpl(props: {
               onSubmit={handlePreJoinSubmit}
               onError={handlePreJoinError}
             />
-            {/* Language selector moved from home to pre-join */}
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <label htmlFor="target-lang-prejoin">Translate to</label>
-              <select id="target-lang-prejoin" defaultValue={(typeof window !== 'undefined' ? ((window as any).__txat_target_lang || new URLSearchParams(window.location.search).get('target') || (typeof localStorage !== 'undefined' ? localStorage.getItem('txat_target_lang') : null)) : null) ?? 'en'} style={{ padding: '4px 8px' }}>
-                {captionLanguages.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
-              </select>
+            {/* Language & UI selectors on pre-join */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <label htmlFor="target-lang-prejoin">Your language (read in)</label>
+                <select id="target-lang-prejoin" defaultValue={(typeof window !== 'undefined' ? ((window as any).__txat_target_lang || new URLSearchParams(window.location.search).get('target') || (typeof localStorage !== 'undefined' ? localStorage.getItem('txat_target_lang') : null)) : null) ?? 'en'} style={{ padding: '4px 8px' }}>
+                  {captionLanguages.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+                </select>
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
+                <label htmlFor="ui-mode-prejoin" style={{ opacity: 0.85 }}>Interface</label>
+                <select
+                  id="ui-mode-prejoin"
+                  value={preJoinUiMode}
+                  onChange={(e) => setPreJoinUiMode(e.target.value as 'glass' | 'classic')}
+                  style={{ padding: '4px 8px' }}
+                >
+                  <option value="glass">Living Glass (Default)</option>
+                  <option value="classic">Classic Grid</option>
+                </select>
+              </div>
+              {preJoinCaptionsEnabled && preJoinUrlEngine && (
+                <div style={{ fontSize: 12, opacity: 0.72 }}>
+                  Caption engine: {getCaptionEngineLabel(preJoinUrlEngine)}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -144,6 +186,7 @@ export function PageClientImpl(props: {
           userChoices={preJoinChoices}
           options={{ codec: props.codec, hq: props.hq }}
           roomName={props.roomName}
+          initialUseLivingGlass={preJoinUiMode === 'glass'}
         />
       )}
     </main>
@@ -158,6 +201,7 @@ function VideoConferenceComponent(props: {
     codec: VideoCodec;
   };
   roomName: string;
+  initialUseLivingGlass: boolean;
 }) {
   const keyProvider = new ExternalE2EEKeyProvider();
   const { worker, e2eePassphrase } = useSetupE2EE();
@@ -360,19 +404,58 @@ function VideoConferenceComponent(props: {
     []
   );
 
+  const [useLivingGlass, setUseLivingGlass] = React.useState<boolean>(props.initialUseLivingGlass);
+  const captionsEnabled =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('captions') === '1';
+
   return (
     <div className="lk-room-container" style={{ position: 'relative' }}>
       <RoomContext.Provider value={room}>
-        <KeyboardShortcuts />
-        <ChatTranslator room={room} />
-        <HideAgentTiles />
-        <VideoMirrorAll />
-        <VideoConference
-          chatMessageFormatter={(m) => translateChatFormatter(m) || chatFormatter(m)}
-          SettingsComponent={SHOW_SETTINGS_MENU ? SettingsMenu : undefined}
-        />
-        <CopyLinkButtonInControlBar />
-        {new URLSearchParams(window.location.search).get('captions') === '1' && <LiveCaptions room={room} />}
+        {useLivingGlass ? (
+          <LivingGlassStage
+            room={room}
+            captionsEnabled={captionsEnabled}
+            onSwitchToClassic={() => setUseLivingGlass(false)}
+            onLeave={handleOnLeave}
+          />
+        ) : (
+          <>
+            <KeyboardShortcuts />
+            <ChatTranslator room={room} />
+            <HideAgentTiles />
+            <VideoMirrorAll />
+            <VideoConference
+              chatMessageFormatter={(m) => translateChatFormatter(m) || chatFormatter(m)}
+              SettingsComponent={SHOW_SETTINGS_MENU ? SettingsMenu : undefined}
+            />
+            <CopyLinkButtonInControlBar />
+            {captionsEnabled && <LiveCaptions room={room} />}
+            <button
+              type="button"
+              onClick={() => setUseLivingGlass(true)}
+              style={{
+                position: 'fixed',
+                top: 14,
+                right: 16,
+                zIndex: 10000,
+                padding: '7px 14px',
+                borderRadius: 999,
+                border: '1px solid rgba(255, 107, 95, 0.45)',
+                background: 'rgba(18, 18, 22, 0.78)',
+                backdropFilter: 'blur(12px)',
+                WebkitBackdropFilter: 'blur(12px)',
+                color: '#fff',
+                fontSize: 13,
+                fontWeight: 500,
+                cursor: 'pointer',
+              }}
+              title="Switch to Living Glass view"
+            >
+              Living Glass
+            </button>
+          </>
+        )}
         <DebugMode />
         <RecordingIndicator />
       </RoomContext.Provider>
@@ -389,7 +472,7 @@ function ChatTranslator(props: { room: Room }) {
         if (!txt || txt.startsWith('[TL]')) return; // ignore helper messages
         const from = msg?.from?.identity;
         const isSelf = !msg?.from || from === room.localParticipant.identity;
-        if (!isSelf) return; // only translate our own outgoing here
+        if (isSelf) return; // "Your language" model: translate incoming remote messages into your language
         const target = (window as any).__txat_target_lang || 'en';
         if (!target) return;
         const r = await fetch('/api/translate', {
@@ -400,11 +483,9 @@ function ChatTranslator(props: { room: Room }) {
         if (!r.ok) return;
         const j = await r.json();
         const translated = String(j?.translated || '').trim();
-        if (!translated) return;
+        if (!translated || translated.toLowerCase() === txt.trim().toLowerCase()) return;
         const helper = `[TL] ${translated}`;
-        room.localParticipant.sendChatMessage(helper).catch(() => void 0);
-        // Locally insert bubble so sender sees it even if alone
-        try { (room as any).emit?.('messageReceived', { from: room.localParticipant, message: helper }); } catch {}
+        try { (room as any).emit?.('messageReceived', { from: msg.from, message: helper }); } catch {}
       } catch {}
     };
     (room as any).on('messageReceived', onChat);
@@ -457,7 +538,7 @@ function LanguageDropdownInControlBar({ language, onChange, status, error, retry
     <select
       value={language}
       onChange={event => onChange(event.target.value)}
-      aria-label="Caption language"
+      aria-label="Your language (read captions in)"
       title={error || status}
       style={{
         fontSize: 14,
@@ -538,13 +619,10 @@ function CopyLinkButtonInControlBar() {
 
   const handleCopy = React.useCallback(() => {
     try {
-      const copyUrl = new URL(window.location.href);
-      copyUrl.searchParams.delete('host');
-      const activeEngine = parseCaptionEngine((window as any).__txat_caption_engine);
-      if (copyUrl.searchParams.get('captions') === '1' && activeEngine) {
-        copyUrl.searchParams.set('engine', activeEngine);
-      }
-      navigator.clipboard.writeText(copyUrl.toString()).then(() => {
+      const activeEngine =
+        parseCaptionEngine((window as any).__txat_caption_engine) ?? DEFAULT_CAPTION_ENGINE;
+      const shareUrl = buildShareMeetingUrl(window.location.href, activeEngine);
+      navigator.clipboard.writeText(shareUrl).then(() => {
         // Blink border red twice
         setBlink(1);
         setTimeout(() => setBlink(0), 150);
@@ -659,6 +737,15 @@ function LiveCaptions({ room }: { room: Room }) {
   const [attempt, setAttempt] = React.useState(0);
   const [statuses, setStatuses] = React.useState<Record<string, string>>({});
   const localTurnListenersRef = React.useRef(new Set<(msg: CaptionTranscriptMessage) => void>());
+  const selfEchoTurns = useSelfEchoTurns(room);
+  const echoBroadcaster = React.useMemo(() => createCaptionEchoBroadcaster(room), [room]);
+  React.useEffect(() => () => echoBroadcaster.dispose(), [echoBroadcaster]);
+  const emitEcho = React.useCallback(
+    (packet: CaptionEchoPacket) => echoBroadcaster.emit(packet),
+    [echoBroadcaster],
+  );
+  const localIdentity = room.localParticipant.identity;
+  const localName = room.localParticipant.name || localIdentity.split('__')[0] || '';
 
   const urlEngine = React.useMemo(
     () =>
@@ -667,7 +754,12 @@ function LiveCaptions({ room }: { room: Room }) {
         : undefined,
     [],
   );
-  const engine = resolveRoomCaptionEngine(urlEngine, participants);
+  const latchedEngineRef = React.useRef<ReturnType<typeof parseCaptionEngine>>(urlEngine);
+  const resolvedEngine = resolveRoomCaptionEngine(latchedEngineRef.current, participants);
+  if (participants.some((p) => Boolean(parseCaptionEngine(p.attributes?.['txat.engine'])))) {
+    latchedEngineRef.current = resolvedEngine;
+  }
+  const engine = resolvedEngine;
   const engineLabel = getCaptionEngineLabel(engine);
 
   React.useEffect(() => {
@@ -748,11 +840,18 @@ function LiveCaptions({ room }: { room: Room }) {
           key={participant.identity}
           room={room}
           identity={participant.identity}
+          isRemote={!participant.isLocal}
+          listenerIdentity={localIdentity}
+          listenerName={localName}
           language={language}
           localTurnListenersRef={localTurnListenersRef}
           report={report}
+          onEmitEcho={emitEcho}
         />
       ))}
+      {!solo && selfEchoTurns.length > 0 && (
+        <SelfEchoCaptions identity={localIdentity} turns={selfEchoTurns} />
+      )}
     </>;
   }
 
@@ -771,7 +870,12 @@ function LiveCaptions({ room }: { room: Room }) {
       error={error} retry={() => setAttempt(n => n + 1)} />
     {sources.map(({ participant, publication }, index) => <SpeakerCaptions
       key={keys[index]} sessionKey={keys[index]} identity={participant.identity}
-      track={publication.track!.mediaStreamTrack} language={language} report={report} />)}
+      isRemote={!participant.isLocal} listenerIdentity={localIdentity} listenerName={localName}
+      track={publication.track!.mediaStreamTrack} language={language} report={report}
+      onEmitEcho={emitEcho} />)}
+    {!solo && selfEchoTurns.length > 0 && (
+      <SelfEchoCaptions identity={localIdentity} turns={selfEchoTurns} />
+    )}
   </>;
 }
 
@@ -840,27 +944,49 @@ function LocalSonioxBroadcaster({
 function SonioxSpeakerCaptions({
   room,
   identity,
+  isRemote,
+  listenerIdentity,
+  listenerName,
   language,
   localTurnListenersRef,
   report,
+  onEmitEcho,
 }: {
   room: Room;
   identity: string;
+  isRemote: boolean;
+  listenerIdentity: string;
+  listenerName: string;
   language: string;
   localTurnListenersRef: React.MutableRefObject<Set<(msg: CaptionTranscriptMessage) => void>>;
   report: (key: string, status?: string) => void;
+  onEmitEcho: (packet: CaptionEchoPacket) => void;
 }) {
   const [turns, setTurns] = React.useState<TranslatedCaptionTurn[]>([]);
   const translatorRef = React.useRef<ReturnType<typeof createCaptionTranslator> | null>(null);
-  const initialLanguageRef = React.useRef(language);
+  const languageRef = React.useRef(language);
   const statusKey = `soniox-tl:${identity}`;
 
   React.useEffect(() => {
     const translator = createCaptionTranslator({
-      targetLanguage: initialLanguageRef.current,
+      targetLanguage: languageRef.current,
       onTurnsChange: (next) => {
         setTurns(next);
         report(statusKey);
+        if (isRemote && next.length > 0) {
+          const latest = next[next.length - 1];
+          onEmitEcho({
+            turnId: `${listenerIdentity}:soniox:${latest.turnId}`,
+            speakerIdentity: identity,
+            listenerIdentity,
+            listenerName: listenerName || undefined,
+            targetLanguage: languageRef.current,
+            source: latest.source,
+            translation: latest.translation,
+            turnStart: latest.turnId,
+            updatedAt: Date.now(),
+          });
+        }
       },
       onError: (message) => report(statusKey, message),
     });
@@ -895,9 +1021,10 @@ function SonioxSpeakerCaptions({
       translatorRef.current = null;
       report(statusKey);
     };
-  }, [room, identity, localTurnListenersRef, report, statusKey]);
+  }, [room, identity, isRemote, listenerIdentity, listenerName, localTurnListenersRef, report, statusKey, onEmitEcho]);
 
   React.useEffect(() => {
+    languageRef.current = language;
     translatorRef.current?.setTargetLanguage(language);
   }, [language]);
 
@@ -914,20 +1041,65 @@ function SonioxSpeakerCaptions({
   );
 }
 
-function SpeakerCaptions({ identity, track, language, sessionKey, report }: {
-  identity: string; track: MediaStreamTrack; language: string; sessionKey: string;
+function SpeakerCaptions({
+  identity,
+  isRemote,
+  listenerIdentity,
+  listenerName,
+  track,
+  language,
+  sessionKey,
+  report,
+  onEmitEcho,
+}: {
+  identity: string;
+  isRemote: boolean;
+  listenerIdentity: string;
+  listenerName: string;
+  track: MediaStreamTrack;
+  language: string;
+  sessionKey: string;
   report: (key: string, status?: string) => void;
+  onEmitEcho: (packet: CaptionEchoPacket) => void;
 }) {
   const [turns, setTurns] = React.useState<CaptionTurn[]>([]);
+  const turnsRef = React.useRef<CaptionTurn[]>([]);
   React.useEffect(() => {
+    turnsRef.current = [];
     setTurns([]);
     const close = startRecoverableCaptions(track, language, {
       onLive: () => report(sessionKey, 'live'),
       onError: message => report(sessionKey, message),
-      onDelta: (side, delta, at) => setTurns(prev => appendCaption(prev, side, delta, at)),
+      onDelta: (side, delta, at) => {
+        const next = appendCaption(turnsRef.current, side, delta, at);
+        turnsRef.current = next;
+        setTurns(next);
+        if (isRemote && next.length > 0) {
+          let targetTurn = next[next.length - 1];
+          for (let i = next.length - 1; i >= 0; i--) {
+            if (next[i].start <= at) {
+              targetTurn = next[i];
+              break;
+            }
+          }
+          if (targetTurn) {
+            onEmitEcho({
+              turnId: `${listenerIdentity}:${sessionKey}:${targetTurn.start}`,
+              speakerIdentity: identity,
+              listenerIdentity,
+              listenerName: listenerName || undefined,
+              targetLanguage: language,
+              source: targetTurn.source,
+              translation: targetTurn.translation.map((part) => part.text).join(''),
+              turnStart: targetTurn.start,
+              updatedAt: Date.now(),
+            });
+          }
+        }
+      },
     });
     return () => { close(); report(sessionKey); };
-  }, [track, language, sessionKey, report]);
+  }, [track, language, sessionKey, report, isRemote, listenerIdentity, listenerName, identity, onEmitEcho]);
 
   return (
     <CaptionOverlay
@@ -1110,4 +1282,193 @@ function CaptionOverlay({
   );
 }
 
-// (test overlay removed; using real transcript overlays below)
+// Classic self-tile echo captions: shows the local speaker what their partner's
+// interpreter actually heard and translated, right on their own video tile.
+function SelfEchoCaptions({ identity, turns }: { identity: string; turns: SelfEchoTurn[] }) {
+  const participants = useParticipants();
+  const [container, setContainer] = React.useState<Element | null>(null);
+  const [isDesktop, setIsDesktop] = React.useState(false);
+
+  React.useEffect(() => {
+    const check = () => setIsDesktop(window.innerWidth >= 768);
+    check();
+    window.addEventListener('resize', check);
+    return () => window.removeEventListener('resize', check);
+  }, []);
+
+  React.useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const escId = (window as any).CSS?.escape
+      ? (window as any).CSS.escape(identity)
+      : identity.replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+    const tryFind = () => {
+      let tile: Element | null = document.querySelector(
+        `.lk-participant-tile[data-lk-identity="${escId}"]`,
+      );
+      if (!tile) {
+        const p = participants.find((pp) => pp.identity === identity);
+        const displayName = p?.name ?? identity.split('__')[0];
+        if (displayName) {
+          const escName = (window as any).CSS?.escape
+            ? (window as any).CSS.escape(displayName)
+            : displayName.replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+          const nameEl =
+            document.querySelector(
+              `.lk-participant-name[data-lk-participant-name="${escName}"]`,
+            ) ||
+            Array.from(document.querySelectorAll('.lk-participant-name')).find(
+              (el) => el.textContent?.trim().toLowerCase() === displayName.toLowerCase(),
+            ) ||
+            null;
+          if (nameEl) tile = (nameEl as HTMLElement).closest('.lk-participant-tile');
+        }
+      }
+      if (tile) {
+        const h = tile as HTMLElement;
+        if (getComputedStyle(h).position === 'static') {
+          h.style.position = 'relative';
+          h.style.overflow = 'visible';
+        }
+        setContainer(h);
+      }
+    };
+    tryFind();
+    const obs = new MutationObserver(tryFind);
+    obs.observe(document.body, { childList: true, subtree: true });
+    return () => obs.disconnect();
+  }, [identity, participants]);
+
+  const bubblesRef = React.useRef<HTMLDivElement | null>(null);
+  const bubblesAtBottom = React.useRef(true);
+  const [showJump, setShowJump] = React.useState(false);
+
+  React.useEffect(() => {
+    const el = bubblesRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 10;
+      bubblesAtBottom.current = atBottom;
+      if (atBottom) setShowJump(false);
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, [container]);
+
+  React.useEffect(() => {
+    const el = bubblesRef.current;
+    if (!el) return;
+    if (bubblesAtBottom.current) {
+      requestAnimationFrame(() => {
+        el.scrollTop = el.scrollHeight;
+      });
+    } else {
+      setShowJump(true);
+    }
+  }, [turns]);
+
+  if (!container) return null;
+  return createPortal(
+    <div
+      style={{
+        position: 'absolute',
+        left: 8,
+        right: 8,
+        bottom: 40,
+        zIndex: 9999,
+        pointerEvents: 'auto',
+        maxHeight: isDesktop ? 240 : 180,
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
+      <div
+        ref={bubblesRef}
+        style={{
+          overflowY: 'auto',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 8,
+          alignItems: 'flex-end',
+          padding: '4px 0',
+        }}
+      >
+        {turns.map((turn) => (
+          <div
+            key={turn.turnId}
+            data-self-echo-turn
+            style={{
+              background: 'rgba(0,122,255,0.72)',
+              border: '1px solid rgba(255,255,255,0.16)',
+              borderRadius: '16px 16px 4px 16px',
+              padding: '8px 14px',
+              maxWidth: '88%',
+              color: 'white',
+              lineHeight: 1.42,
+              whiteSpace: 'pre-wrap',
+            }}
+          >
+            <div
+              style={{
+                fontSize: 10.5,
+                letterSpacing: '0.03em',
+                opacity: 0.78,
+                marginBottom: 2,
+                display: 'flex',
+                justifyContent: 'space-between',
+                gap: 10,
+              }}
+            >
+              <span>Captured</span>
+              <span>→ {languageShortName(turn.targetLanguage)}</span>
+            </div>
+            {turn.source.trim() && (
+              <div style={{ fontSize: isDesktop ? 14 : 13, fontWeight: 500 }}>
+                {turn.source}
+              </div>
+            )}
+            {turn.translation.trim() && (
+              <div
+                lang={turn.targetLanguage}
+                style={{ fontSize: 12.5, opacity: 0.86, marginTop: 2 }}
+              >
+                {turn.translation}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      {showJump && (
+        <button
+          onClick={() => {
+            if (bubblesRef.current) {
+              bubblesRef.current.scrollTop = bubblesRef.current.scrollHeight;
+              bubblesAtBottom.current = true;
+              setShowJump(false);
+            }
+          }}
+          style={{
+            alignSelf: 'center',
+            marginTop: 4,
+            width: 28,
+            height: 28,
+            borderRadius: 14,
+            border: '1.5px solid #22c55e',
+            background: 'rgba(34,197,94,0.15)',
+            color: '#22c55e',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: 14,
+            lineHeight: 1,
+            padding: 0,
+          }}
+          aria-label="Jump to latest"
+        >
+          ↓
+        </button>
+      )}
+    </div>,
+    container,
+  );
+}

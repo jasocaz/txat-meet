@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import {
+  buildShareMeetingUrl,
   DEFAULT_CAPTION_ENGINE,
   parseCaptionEngine,
   resolveRoomCaptionEngine,
@@ -31,4 +32,17 @@ it('uses the URL engine when no participant has announced one yet', () => {
   expect(resolveRoomCaptionEngine('openai', [{ attributes: { 'txat.captions': '1' } }])).toBe(
     'openai',
   );
+});
+
+it('builds shareable meeting links with the active engine and without host or ui overrides', () => {
+  expect(
+    buildShareMeetingUrl(
+      'https://txat.app/rooms/abc-123?captions=1&engine=openai&host=1&ui=classic#secret',
+      'openai',
+    ),
+  ).toBe('https://txat.app/rooms/abc-123?captions=1&engine=openai#secret');
+
+  expect(
+    buildShareMeetingUrl('https://txat.app/rooms/abc-123?captions=1', 'soniox'),
+  ).toBe('https://txat.app/rooms/abc-123?captions=1&engine=soniox');
 });

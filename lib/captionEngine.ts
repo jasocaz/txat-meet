@@ -27,6 +27,16 @@ export function getCaptionEngineLabel(engine: CaptionEngine): string {
   return engine === 'soniox' ? 'Soniox + GPT' : 'OpenAI Realtime';
 }
 
+export function buildShareMeetingUrl(href: string, activeEngine: CaptionEngine): string {
+  const url = new URL(href);
+  url.searchParams.delete('host');
+  url.searchParams.delete('ui');
+  if (url.searchParams.get('captions') === '1') {
+    url.searchParams.set('engine', activeEngine);
+  }
+  return url.toString();
+}
+
 /**
  * Resolves the active caption engine for everyone in a room.
  * Precedence:

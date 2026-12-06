@@ -26,7 +26,7 @@ Txat is a real-time translation video conferencing app built on [LiveKit Compone
 
 - This is a [Next.js](https://nextjs.org/) project bootstrapped with [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
 - App is built with [@livekit/components-react](https://github.com/livekit/components-js/) library.
-- Browser microphone audio streams to OpenAI Realtime for transcription. The server translates finalized captions with GPT-6 Luna by default, and LiveKit distributes captions to the room.
+- LiveKit carries meeting audio. Each listener streams consenting speakers’ microphone tracks to OpenAI over WebRTC. GPT-Realtime-Translate streams captions in the listener’s chosen language, alongside the original transcript from GPT-Realtime-Whisper.
 
 ## Dev Setup
 
@@ -47,4 +47,4 @@ Required environment variables:
 - `LIVEKIT_API_SECRET` - LiveKit API secret  
 - `OPENAI_API_KEY` - Server key for transcription and translation
 
-Browser captions default to `NEXT_PUBLIC_CAPTIONS_MODE=client` and `NEXT_PUBLIC_CAPTIONS_SRC=fork`. The optional server setting `OPENAI_TRANSLATE_MODEL` selects the text translation model for both captions and chat.
+Enable **Transcribe & Translate** when joining. Choose the language you want to read in the lobby or room. In a two-person call, each browser runs one translation session for the other speaker. When alone, you can preview captions from your own microphone. Muting the source microphone or leaving closes its session. The optional server setting `OPENAI_TRANSLATE_MODEL` selects the model for typed chat.

@@ -54,6 +54,7 @@ export async function GET(request: NextRequest) {
         identity: `${participantName}__${randomParticipantPostfix}`,
         name: participantName,
         metadata,
+        attributes: { 'txat.captions': request.nextUrl.searchParams.get('captions') === '1' ? '1' : '0' },
       },
       roomName,
     );

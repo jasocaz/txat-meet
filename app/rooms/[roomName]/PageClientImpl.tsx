@@ -14,6 +14,8 @@ import {
   RoomContext,
   VideoConference,
   useParticipants,
+  useTracks,
+  useConnectionState,
 } from '@livekit/components-react';
 import {
   ExternalE2EEKeyProvider,
@@ -32,14 +34,12 @@ import { useRouter } from 'next/navigation';
 import { createPortal } from 'react-dom';
 import { useSetupE2EE } from '@/lib/useSetupE2EE';
 import { useLowCPUOptimizer } from '@/lib/usePerfomanceOptimiser';
-import { startOpenAIRealtimeTranscriber } from '@/lib/useRealtimeTranscriber';
+import { startCaptionSession } from '@/lib/startCaptionSession';
+import { captionLanguages } from '@/lib/captionLanguages';
 
 const CONN_DETAILS_ENDPOINT =
   process.env.NEXT_PUBLIC_CONN_DETAILS_ENDPOINT ?? '/api/connection-details';
 const SHOW_SETTINGS_MENU = process.env.NEXT_PUBLIC_SHOW_SETTINGS_MENU == 'true';
-const CAPTIONS_MODE = (process.env.NEXT_PUBLIC_CAPTIONS_MODE || 'client').toLowerCase();
-const CAPTIONS_SRC = (process.env.NEXT_PUBLIC_CAPTIONS_SRC || 'fork').toLowerCase(); // 'fork' | 'lk'
-
 export function PageClientImpl(props: {
   roomName: string;
   region?: string;
@@ -72,18 +72,7 @@ export function PageClientImpl(props: {
       (window as any).__txat_target_lang = target;
       try { localStorage.setItem('txat_target_lang', target); } catch {}
     }
-    // Capture STT input language (spoken language)
-    const sttSelect = document.getElementById('stt-lang-prejoin') as HTMLSelectElement | null;
-    const sttLang = sttSelect?.value;
-    if (sttLang) {
-      (window as any).__txat_stt_lang = sttLang;
-    }
-    const transcribeModelSelect = document.getElementById('transcribe-model-prejoin') as HTMLSelectElement | null;
-    const transcribeModel = transcribeModelSelect?.value;
-    if (transcribeModel) {
-      (window as any).__txat_transcribe_model = transcribeModel;
-      try { localStorage.setItem('txat_transcribe_model', transcribeModel); } catch {}
-    }
+    url.searchParams.set('captions', new URLSearchParams(window.location.search).get('captions') === '1' ? '1' : '0');
     if (props.region) {
       url.searchParams.append('region', props.region);
     }
@@ -123,19 +112,7 @@ export function PageClientImpl(props: {
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <label htmlFor="target-lang-prejoin">Translate to</label>
               <select id="target-lang-prejoin" defaultValue={(typeof window !== 'undefined' ? ((window as any).__txat_target_lang || new URLSearchParams(window.location.search).get('target') || (typeof localStorage !== 'undefined' ? localStorage.getItem('txat_target_lang') : null)) : null) ?? 'en'} style={{ padding: '4px 8px' }}>
-                <option value="es">Spanish (es)</option>
-                <option value="fr">French (fr)</option>
-                <option value="de">German (de)</option>
-                <option value="ja">Japanese (ja)</option>
-                <option value="zh">Chinese (zh)</option>
-                <option value="en">English (en)</option>
-              </select>
-            </div>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <label htmlFor="transcribe-model-prejoin">Transcription model</label>
-              <select id="transcribe-model-prejoin" defaultValue={(typeof window !== 'undefined' ? ((window as any).__txat_transcribe_model || (typeof localStorage !== 'undefined' ? localStorage.getItem('txat_transcribe_model') : null)) : null) ?? 'gpt-4o-mini-transcribe'} style={{ padding: '4px 8px' }}>
-                <option value="gpt-4o-mini-transcribe">gpt-4o-mini-transcribe (default)</option>
-                <option value="gpt-4o-transcribe">gpt-4o-transcribe</option>
+                {captionLanguages.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
               </select>
             </div>
           </div>
@@ -161,7 +138,6 @@ function VideoConferenceComponent(props: {
   };
   roomName: string;
 }) {
-  const forkedStreamRef = React.useRef<MediaStream | null>(null);
   const keyProvider = new ExternalE2EEKeyProvider();
   const { worker, e2eePassphrase } = useSetupE2EE();
   const e2eeEnabled = !!(e2eePassphrase && worker);
@@ -250,47 +226,6 @@ function VideoConferenceComponent(props: {
         .catch((error) => {
           handleError(error);
         });
-      // Start captions depending on mode
-      const captions = new URLSearchParams(window.location.search).get('captions') === '1';
-      try {
-        if (captions) {
-          if (CAPTIONS_MODE === 'agent') {
-            const target = (window as any).__txat_target_lang as string | undefined;
-            const sttLang = (window as any).__txat_stt_lang as string | undefined;
-            const url = new URL('/api/captions/start', window.location.origin);
-            url.searchParams.set('roomName', props.roomName || (room as any)?.name || '');
-            if (target) url.searchParams.set('target', target);
-            if (sttLang && sttLang !== 'auto') url.searchParams.set('stt', sttLang);
-            fetch(url.toString(), { method: 'POST' }).catch(() => {});
-          } else {
-            // client mode: will be handled by local transcriber
-          }
-        }
-      } catch {}
-
-      // Send participant language preferences to agent (with delay to ensure room is connected)
-      setTimeout(async () => {
-        try {
-          const target = (window as any).__txat_target_lang as string | undefined;
-          const sttLang = (window as any).__txat_stt_lang as string | undefined;
-          
-          if (target || sttLang) {
-            const langPrefs = {
-              type: 'language_prefs',
-              participantId: room.localParticipant?.identity,
-              sttLanguage: sttLang && sttLang !== 'auto' ? sttLang : undefined,
-              targetLanguage: target,
-              timestamp: new Date().toISOString()
-            };
-            await room.localParticipant?.publishData?.(
-              new TextEncoder().encode(JSON.stringify(langPrefs)),
-              { reliable: true, topic: 'captions' as any }
-            );
-          }
-        } catch (e) {
-          console.error('Failed to send language preferences:', e);
-        }
-      }, 2000); // 2 second delay to ensure room is fully connected
       if (props.userChoices.videoEnabled) {
         room.localParticipant.setCameraEnabled(true).catch((error) => {
           handleError(error);
@@ -302,212 +237,6 @@ function VideoConferenceComponent(props: {
         });
       }
 
-      // In client captions mode, start local transcriber after join
-      if (captions && CAPTIONS_MODE === 'client') {
-        (async () => {
-          try {
-            // Step 1: Forked mic stream support (no STT yet)
-            if (CAPTIONS_SRC === 'fork') {
-              try {
-                const forked = await navigator.mediaDevices.getUserMedia({ audio: true });
-                const forkTrack = forked.getAudioTracks()?.[0];
-                forkedStreamRef.current = forked;
-              } catch (e) {
-                console.warn('Forked mic unavailable; falling back to LiveKit track for captions.', e);
-              }
-            }
-
-            const sttLang = (window as any).__txat_stt_lang as string | undefined;
-            const trackPub = room.localParticipant.getTrackPublication(Track.Source.Microphone);
-            let mediaStreamTrack = (trackPub as any)?.audioTrack?.mediaStreamTrack || (trackPub as any)?.track?.mediaStreamTrack;
-            if (!mediaStreamTrack && CAPTIONS_SRC !== 'fork') {
-              try {
-                const gum = await navigator.mediaDevices.getUserMedia({ audio: true });
-                mediaStreamTrack = gum.getAudioTracks()?.[0];
-              } catch {}
-            }
-            const stream: MediaStream | null = CAPTIONS_SRC === 'fork'
-              ? (forkedStreamRef.current || null)
-              : (mediaStreamTrack ? new MediaStream([mediaStreamTrack]) : null);
-            if (!stream) {
-              console.warn('Local transcriber: no microphone stream available');
-              return;
-            }
-            // If using realtime fork mode, replace legacy batch STT with realtime streaming
-            if (CAPTIONS_SRC === 'fork') {
-              const s = forkedStreamRef.current;
-              if (!s) return;
-              let nextSid = 1;
-              let currentSid = 0;
-              let lastFinalText = '';
-                let currentInterimText = '';
-                let finalizeTimer: any = null;
-                let finalizedSid: number | null = null;
-              const normalizeTail = (s: string) =>
-                String(s)
-                  .replace(/[\s]+/g, ' ')
-                  .replace(/[.!?…]+$/g, '')
-                  .trim()
-                  .toLowerCase();
-                const commitFinalFromInterim = () => {
-                  if (currentSid === 0) return;
-                  if (finalizedSid === currentSid) return;
-                  const text = String(currentInterimText || '').trim();
-                  if (!text) return;
-                  finalizedSid = currentSid;
-                  lastFinalText = text;
-                  const sid = currentSid;
-                  const speaker = room.localParticipant.identity;
-                  const payload = {
-                    type: 'transcription',
-                    speaker,
-                    text,
-                    final: true,
-                    sentenceId: sid,
-                    timestamp: new Date().toISOString(),
-                  } as const;
-                  room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(payload)), { reliable: true, topic: 'captions' as any }).catch(() => {});
-                  try {
-                    window.dispatchEvent(new CustomEvent('txat_captions_local', { detail: payload }));
-                  } catch {}
-                  nextSid = sid + 1;
-                  currentSid = 0;
-                  finalizedSid = null;
-                  currentInterimText = '';
-                  const target = (window as any).__txat_target_lang as string | undefined;
-                  if (target) {
-                    (async () => {
-                      try {
-                        const tr = await fetch('/api/translate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, target }) });
-                        if (tr.ok) {
-                          const tj = await tr.json();
-                          const translatedText = String(tj?.translated || '').trim();
-                          if (translatedText) {
-                            const tmsg = {
-                              type: 'translation',
-                              speaker,
-                              text,
-                              translatedText,
-                              sentenceId: sid,
-                              final: true,
-                              timestamp: new Date().toISOString(),
-                            };
-                            room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(tmsg)), { reliable: true, topic: 'captions' as any }).catch(() => {});
-                            try {
-                              window.dispatchEvent(new CustomEvent('txat_captions_local', { detail: tmsg }));
-                            } catch {}
-                          }
-                        }
-                      } catch {}
-                    })();
-                  }
-                };
-              const stop = startOpenAIRealtimeTranscriber(s, {
-                transcribeModel: (window as any).__txat_transcribe_model || undefined,
-                onDelta: (text) => {
-                  // Drop punctuation-only deltas to avoid stray '.' or '?' lines
-                  if (/^[\s.!?…]+$/.test(text)) return;
-                  const cleaned = String(text).trim();
-                  if (!cleaned) return;
-                    // Smarter duplicate suppression:
-                    // - If we already have an active interim, skip only if the delta is
-                    //   1-2 words that are already present at the end of the interim.
-                    // - If there is no active interim yet, suppress obvious carryover from
-                    //   the previous final's trailing words (last 3 words).
-                    {
-                      const deltaNorm = normalizeTail(cleaned);
-                      const deltaWordCount = deltaNorm ? deltaNorm.split(' ').length : 0;
-                      const interimNorm = normalizeTail(currentInterimText);
-                      if (currentInterimText) {
-                        if (
-                          deltaWordCount <= 2 &&
-                          (interimNorm === deltaNorm || interimNorm.endsWith(' ' + deltaNorm))
-                        ) {
-                          return;
-                        }
-                      } else if (lastFinalText) {
-                        const tail = normalizeTail(lastFinalText).split(' ').slice(-3).join(' ');
-                        if (deltaNorm && (tail === deltaNorm || tail.endsWith(' ' + deltaNorm))) {
-                          return;
-                        }
-                      }
-                    }
-                  if (currentSid === 0) currentSid = nextSid;
-                    currentInterimText = currentInterimText ? (currentInterimText + ' ' + cleaned) : cleaned;
-                    if (finalizeTimer) clearTimeout(finalizeTimer);
-                    finalizeTimer = setTimeout(() => { commitFinalFromInterim(); }, 450);
-                  const payload = {
-                    type: 'transcription',
-                    speaker: room.localParticipant.identity,
-                    text: currentInterimText,
-                    final: false,
-                    sentenceId: currentSid,
-                    timestamp: new Date().toISOString(),
-                  } as const;
-                    // Send interims as unreliable for low-latency fanout to other participants
-                    room.localParticipant.publishData(
-                      new TextEncoder().encode(JSON.stringify(payload)),
-                      { reliable: false, topic: 'captions' as any }
-                    ).catch(() => {});
-                  try {
-                    window.dispatchEvent(new CustomEvent('txat_captions_local', { detail: payload }));
-                  } catch {}
-                    // Immediate finalize on end punctuation
-                    if (/[.!?…]$/.test(cleaned)) {
-                      if (finalizeTimer) clearTimeout(finalizeTimer);
-                      commitFinalFromInterim();
-                    }
-                },
-                onCompleted: async (text) => {
-                  // Guard against punctuation-only completions (merge handled by model already)
-                  if (/^[\s.!?…]+$/.test(text)) return;
-                  lastFinalText = String(text).trim();
-                    if (finalizeTimer) clearTimeout(finalizeTimer);
-                    if (currentSid === 0) currentSid = nextSid;
-                    currentInterimText = lastFinalText;
-                    commitFinalFromInterim();
-                },
-                onStatusChange: (status) => {
-                  try {
-                    (window as any).__txat_captions_status = status;
-                    window.dispatchEvent(new CustomEvent('txat_captions_status', { detail: status }));
-                  } catch {}
-                },
-              });
-              // Mirror mute/unmute to fork track
-              const toggleFork = () => {
-                const t = forkedStreamRef.current?.getAudioTracks?.()[0];
-                if (!t) return;
-                const pub: any = room.localParticipant.getTrackPublication(Track.Source.Microphone);
-                const muted = pub?.isMuted || pub?.muted || !room.localParticipant.isMicrophoneEnabled;
-                t.enabled = !muted;
-              };
-              const onMute = (_pub:any, participant:any)=>{ if(participant?.isLocal) toggleFork(); };
-              const onUnmute = (_pub:any, participant:any)=>{ if(participant?.isLocal) toggleFork(); };
-              const onPub = (pub:any, participant:any)=>{
-                if(participant?.isLocal && pub?.source === Track.Source.Microphone){ toggleFork(); }
-              };
-              room.on(RoomEvent.TrackMuted, onMute);
-              room.on(RoomEvent.TrackUnmuted, onUnmute);
-              room.on(RoomEvent.LocalTrackPublished as any, onPub as any);
-              toggleFork();
-              // Cleanup on disconnect
-              room.on(RoomEvent.Disconnected, () => {
-                try { stop(); } catch {}
-                room.off(RoomEvent.TrackMuted, onMute);
-                room.off(RoomEvent.TrackUnmuted, onUnmute);
-                room.off(RoomEvent.LocalTrackPublished as any, onPub as any);
-                try { (window as any).__txat_captions_active = false; } catch {}
-              });
-              return; // do not run legacy MediaRecorder path
-            }
-
-            // Legacy batch STT path removed; using OpenAI Realtime streaming only
-          } catch (err) {
-            console.error('Local transcriber failed:', err);
-          }
-        })();
-      }
     }
     return () => {
       room.off(RoomEvent.Disconnected, handleOnLeave);
@@ -614,7 +343,6 @@ function VideoConferenceComponent(props: {
     <div className="lk-room-container" style={{ position: 'relative' }}>
       <RoomContext.Provider value={room}>
         <KeyboardShortcuts />
-        <CaptionsChatBridge room={room} />
         <ChatTranslator room={room} />
         <HideAgentTiles />
         <VideoMirrorAll />
@@ -623,45 +351,12 @@ function VideoConferenceComponent(props: {
           SettingsComponent={SHOW_SETTINGS_MENU ? SettingsMenu : undefined}
         />
         <CopyLinkButtonInControlBar />
-        <LanguageDropdownInControlBar />
-        <CaptionsTilesOverlay room={room} />
+        {new URLSearchParams(window.location.search).get('captions') === '1' && <LiveCaptions room={room} />}
         <DebugMode />
         <RecordingIndicator />
       </RoomContext.Provider>
     </div>
   );
-}
-
-function CaptionsChatBridge(props: { room: Room }) {
-  const { room } = props;
-  React.useEffect(() => {
-    const onData = (
-      payload: Uint8Array,
-      _participant?: any,
-      _kind?: any,
-      topic?: string,
-    ) => {
-      // Bridge only captions topic messages
-      if (topic !== 'captions') return;
-      try {
-        const json = JSON.parse(new TextDecoder().decode(payload));
-        if (json?.type === 'transcription') {
-          const text = `[Transcript] ${json.speaker ?? 'Speaker'}: ${json.text ?? ''}`;
-          room.localParticipant.sendChatMessage(text).catch(() => void 0);
-        } else if (json?.type === 'translation') {
-          const text = `[Translation] ${json.speaker ?? 'Speaker'}: ${json.translatedText ?? ''}`;
-          room.localParticipant.sendChatMessage(text).catch(() => void 0);
-        }
-      } catch {
-        // ignore non-JSON
-      }
-    };
-    room.on(RoomEvent.DataReceived, onData);
-    return () => {
-      room.off(RoomEvent.DataReceived, onData);
-    };
-  }, [room]);
-  return null;
 }
 
 function ChatTranslator(props: { room: Room }) {
@@ -714,15 +409,10 @@ function isAgentParticipant(p: any): boolean {
   );
 }
 
-function LanguageDropdownInControlBar() {
+function LanguageDropdownInControlBar({ language, onChange, status, error, retry }: {
+  language: string; onChange: (value: string) => void; status: string; error?: string; retry: () => void;
+}) {
   const [container, setContainer] = React.useState<Element | null>(null);
-  const [status, setStatus] = React.useState<'live'|'reconnecting'|'paused'>('paused');
-  const langs: [string, string][] = [
-    ['en','English'],['es','Spanish'],['fr','French'],['de','German'],['pt','Portuguese'],['ja','Japanese'],['zh','Chinese'],
-  ];
-  const initialTarget = (typeof window !== 'undefined' ? (window as any).__txat_target_lang : 'en') || 'en';
-  const [targetLang, setTargetLang] = React.useState(initialTarget);
-
   React.useEffect(() => {
     if (typeof document === 'undefined') return;
     const el = document.querySelector('.lk-control-bar');
@@ -735,54 +425,15 @@ function LanguageDropdownInControlBar() {
     return () => obs.disconnect();
   }, []);
 
-  React.useEffect(() => {
-    const onStatus = (e: any) => {
-      const s = e?.detail as any;
-      if (s === 'live' || s === 'reconnecting' || s === 'paused') setStatus(s);
-    };
-    try { window.addEventListener('txat_captions_status' as any, onStatus as any); } catch {}
-    try {
-      const cur = (window as any).__txat_captions_status;
-      if (cur === 'live' || cur === 'reconnecting' || cur === 'paused') setStatus(cur);
-    } catch {}
-    return () => { try { window.removeEventListener('txat_captions_status' as any, onStatus as any); } catch {} };
-  }, []);
-
-  React.useEffect(() => {
-    if (!container) return;
-    const hide = () => {
-      const btns = Array.from(container.querySelectorAll('button')) as HTMLButtonElement[];
-      btns.forEach((b) => {
-        const txt = (b.textContent || '').toLowerCase();
-        const aria = (b.getAttribute('aria-label') || '').toLowerCase();
-        if (txt.includes('transcribing') || aria.includes('transcrib')) {
-          (b as HTMLButtonElement).style.display = 'none';
-        }
-      });
-    };
-    hide();
-    const obs = new MutationObserver(hide);
-    obs.observe(container, { childList: true, subtree: true });
-    return () => obs.disconnect();
-  }, [container]);
-
-  const handleChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const val = e.target.value;
-    setTargetLang(val);
-    try {
-      (window as any).__txat_target_lang = val;
-      localStorage.setItem('txat_target_lang', val);
-    } catch {}
-  };
-
-  const borderColor = status === 'live' ? '#22c55e' : status === 'reconnecting' ? '#f5a524' : '#e5484d';
-
+  const borderColor = error ? '#e5484d' : status === 'Live captions connected' ? '#22c55e' : '#f5a524';
   const dropdown = (
+    <>
+    {error && <button className="lk-button" onClick={retry} title={error}>Retry captions</button>}
     <select
-      value={targetLang}
-      onChange={handleChange}
-      aria-label="Translation language"
-      title={status === 'live' ? 'Transcribing' : status === 'reconnecting' ? 'Transcribing (reconnecting…)' : 'Transcribing (paused)'}
+      value={language}
+      onChange={event => onChange(event.target.value)}
+      aria-label="Caption language"
+      title={error || status}
       style={{
         fontSize: 14,
         padding: '8px 10px',
@@ -796,10 +447,11 @@ function LanguageDropdownInControlBar() {
         outline: 'none',
       }}
     >
-      {langs.map(([code, label]) => (
+      {captionLanguages.map(([code, label]) => (
         <option key={code} value={code} style={{ background: '#1a1a1a' }}>{label}</option>
       ))}
     </select>
+    </>
   );
   if (container) return createPortal(dropdown, container);
   return null;
@@ -969,213 +621,58 @@ function VideoMirrorAll() {
   );
 }
 
-function CaptionsTilesOverlay(props: { room: Room }) {
-  const { room } = props;
-  type Block = { id: number; ts: number; text: string };
-  type SpeakerState = {
-    blocks: Block[]; // transcript finalized blocks
-    tblocks: Block[]; // translation finalized blocks
-    active?: { id: number; ts: number; text: string }; // live interim for current sentence
-    partial?: string; // reserved if we ever pass interim text via LiveKit
-    lastIdx: number; // cumulative length tracker if needed in future
-  };
-  const [byIdentity, setByIdentity] = React.useState<Record<string, SpeakerState>>({});
+function LiveCaptions({ room }: { room: Room }) {
   const participants = useParticipants();
-  const nextIdRef = React.useRef(1);
-
-  const resolveIdentity = React.useCallback(
-    (speaker: string | undefined): string | undefined => {
-      if (!speaker) return undefined;
-      const base = String(speaker).split('__')[0].toLowerCase();
-      const exact = participants.find((p) => p.identity === speaker);
-      if (exact) return exact.identity;
-      const starts = participants.find((p) => p.identity?.startsWith(base));
-      if (starts) return starts.identity;
-      const byName = participants.find((p) => p.name?.toLowerCase() === base);
-      if (byName?.identity) return byName.identity;
-      // Do NOT fallback to local identity; keep the original speaker identity so we can attach later
-      return speaker;
-    },
-    [participants],
-  );
-
-  React.useEffect(() => {
-    const onData = (
-      payload: Uint8Array,
-      _p?: any,
-      _k?: any,
-      topic?: string,
-    ) => {
-      // Ignore echoes of messages we just dispatched locally
-      if (_p?.isLocal) return;
-      const text = new TextDecoder().decode(payload);
-      // Primary: JSON on 'captions'
-      if (topic === 'captions') {
-        try {
-          const json = JSON.parse(text);
-          if (json?.type === 'transcription') {
-            const id = resolveIdentity(json.speaker);
-            const slice = String(json.text ?? '').trim();
-            if (id && slice) {
-              setByIdentity((prev) => {
-                const now = Date.now();
-                const cur = prev[id] ?? { blocks: [], tblocks: [], lastIdx: 0 };
-                const sid = typeof json.sentenceId === 'number' ? (json.sentenceId as number) : undefined;
-                // If we have a sentenceId, treat non-final as active and final as a commit
-                if (sid != null) {
-                  if (json.final) {
-                    const idx = cur.blocks.findIndex((b) => b.id === sid);
-                    const blocks = cur.blocks.slice();
-                    if (idx !== -1) blocks[idx] = { id: sid, ts: now, text: slice };
-                    else blocks.push({ id: sid, ts: now, text: slice });
-                    const next: SpeakerState = { ...cur, blocks: blocks.sort((a,b)=>a.ts-b.ts) };
-                    if (cur.active?.id === sid) next.active = undefined;
-                    return { ...prev, [id]: next };
-                  } else {
-                    return { ...prev, [id]: { ...cur, active: { id: sid, ts: now, text: slice } } };
-                  }
-                }
-                // Fallback heuristic merge (older agents)
-                const blocks = cur.blocks;
-                const last = blocks[blocks.length - 1];
-                // If the new slice is a strict extension/rewrite of the last line, replace last
-                if (last && (slice.startsWith(last.text) || last.text.startsWith(slice))) {
-                  const next = blocks.slice();
-                  next[next.length - 1] = { ...last, ts: now, text: slice };
-                  return { ...prev, [id]: { ...cur, blocks: next.sort((a,b)=>a.ts-b.ts) } };
-                }
-                const isTiny = slice.split(/\s+/).length < 4;
-                const endsSentence = /[.!?…]$/.test(last?.text || '');
-                const gapShort = last ? now - last.ts < 1200 : false;
-                if (last && (gapShort || !endsSentence) && isTiny) {
-                  const merged = { ...last, ts: now, text: (last.text + ' ' + slice).trim() };
-                  return { ...prev, [id]: { ...cur, blocks: [...blocks.slice(0, -1), merged].sort((a,b)=>a.ts-b.ts) } };
-                }
-                const newBlock: Block = { id: nextIdRef.current++, ts: now, text: slice };
-                return { ...prev, [id]: { ...cur, blocks: [...blocks, newBlock].sort((a,b)=>a.ts-b.ts) } };
-              });
-            }
-          }
-          else if (json?.type === 'translation') {
-            const id = resolveIdentity(json.speaker);
-            const slice = String(json.translatedText ?? json.text ?? '').trim();
-            const sid = typeof json.sentenceId === 'number' ? (json.sentenceId as number) : undefined;
-            if (id && slice) {
-              setByIdentity((prev) => {
-                const now = Date.now();
-                const cur = prev[id] ?? { blocks: [], tblocks: [], lastIdx: 0 };
-                // If agent provided a sentenceId, upsert by that id to avoid splits
-                if (sid != null) {
-                  const idx = cur.tblocks.findIndex((b) => b.id === sid);
-                  const tblocks = cur.tblocks.slice();
-                  if (idx !== -1) {
-                    tblocks[idx] = { ...tblocks[idx], ts: now, text: slice };
-                  } else {
-                    tblocks.push({ id: sid, ts: now, text: slice });
-                  }
-                  return { ...prev, [id]: { ...cur, tblocks: tblocks.sort((a,b)=>a.ts-b.ts) } };
-                }
-                // Fallback heuristic merge (older agents)
-                const blocks = cur.tblocks;
-                const last = blocks[blocks.length - 1];
-                const isTiny = slice.split(/\s+/).length < 4;
-                const endsSentence = /[.!?…]$/.test(last?.text || '');
-                const gapShort = last ? now - last.ts < 1200 : false;
-                if (last && (gapShort || !endsSentence) && isTiny) {
-                  const merged = { ...last, ts: now, text: (last.text + ' ' + slice).trim() };
-                  return { ...prev, [id]: { ...cur, tblocks: [...blocks.slice(0, -1), merged].sort((a,b)=>a.ts-b.ts) } };
-                }
-                const newBlock: Block = { id: nextIdRef.current++, ts: now, text: slice };
-                return { ...prev, [id]: { ...cur, tblocks: [...blocks, newBlock].sort((a,b)=>a.ts-b.ts) } };
-              });
-            }
-          }
-          return;
-        } catch {}
-      }
-      // Fallback: plain chat style lines
-      if (text.startsWith('[Transcript]')) {
-        const m = text.match(/^\[Transcript\]\s+([^:]+):\s*(.*)$/);
-        if (m) {
-          const id = resolveIdentity(m[1]);
-          const slice = (m[2] || '').trim();
-          if (id && slice) {
-            setByIdentity((prev) => {
-              const now = Date.now();
-              const cur = prev[id] ?? { blocks: [], tblocks: [], lastIdx: 0 };
-              const blocks = cur.blocks;
-              const last = blocks[blocks.length - 1];
-              const isTiny = slice.split(/\s+/).length < 4;
-              const endsSentence = /[.!?…]$/.test(last?.text || '');
-              const gapShort = last ? now - last.ts < 1200 : false;
-              if (last && (gapShort || !endsSentence) && isTiny) {
-                const merged = { ...last, ts: now, text: (last.text + ' ' + slice).trim() };
-                return { ...prev, [id]: { ...cur, blocks: [...blocks.slice(0, -1), merged].sort((a,b)=>a.ts-b.ts) } };
-              }
-              const newBlock: Block = { id: nextIdRef.current++, ts: now, text: slice };
-              return { ...prev, [id]: { ...cur, blocks: [...blocks, newBlock].sort((a,b)=>a.ts-b.ts) } };
-            });
-          }
-        }
-      }
-      if (text.startsWith('[Translation]')) {
-        const m = text.match(/^\[Translation\]\s+([^:]+):\s*(.*)$/);
-        if (m) {
-          const id = resolveIdentity(m[1]);
-          const slice = (m[2] || '').trim();
-          if (id && slice) {
-            setByIdentity((prev) => {
-              const now = Date.now();
-              const cur = prev[id] ?? { blocks: [], tblocks: [], lastIdx: 0 };
-              const blocks = cur.tblocks;
-              const last = blocks[blocks.length - 1];
-              const isTiny = slice.split(/\s+/).length < 4;
-              const endsSentence = /[.!?…]$/.test(last?.text || '');
-              const gapShort = last ? now - last.ts < 1200 : false;
-              if (last && (gapShort || !endsSentence) && isTiny) {
-                const merged = { ...last, ts: now, text: (last.text + ' ' + slice).trim() };
-                return { ...prev, [id]: { ...cur, tblocks: [...blocks.slice(0, -1), merged].sort((a,b)=>a.ts-b.ts) } };
-              }
-              const newBlock: Block = { id: nextIdRef.current++, ts: now, text: slice };
-              return { ...prev, [id]: { ...cur, tblocks: [...blocks, newBlock].sort((a,b)=>a.ts-b.ts) } };
-            });
-          }
-        }
-      }
-    };
-    room.on(RoomEvent.DataReceived, onData);
-    // Also listen to local synthetic events (realtime mode)
-    const onLocal = (e: any) => {
-      try {
-        const json = e?.detail;
-        if (!json) return;
-        // Mirror the same handling as topic==='captions'
-        const speaker = json.speaker || room.localParticipant?.identity;
-        const wrapped = JSON.stringify({ ...json, speaker });
-        onData(new TextEncoder().encode(wrapped), undefined, undefined, 'captions');
-      } catch {}
-    };
-    try { window.addEventListener('txat_captions_local' as any, onLocal as any); } catch {}
-    return () => {
-      room.off(RoomEvent.DataReceived, onData);
-      try { window.removeEventListener('txat_captions_local' as any, onLocal as any); } catch {}
-    };
-  }, [room]);
-
-  // Only render overlays when captions are enabled via URL (?captions=1) or runtime flag
-  const captionsEnabled = new URLSearchParams(window.location.search).get('captions') === '1' || (typeof window !== 'undefined' && (window as any).__txat_captions_active === true);
-  if (!captionsEnabled) return null;
-  return (
-    <>
-      {Object.entries(byIdentity).map(([identity, v]) => (
-        <CaptionPortal key={identity} identity={identity} blocks={v.blocks} tblocks={v.tblocks} active={v.active} />)
-      )}
-    </>
-  );
+  const microphones = useTracks([Track.Source.Microphone]);
+  const connected = useConnectionState(room) === 'connected';
+  const [language, setLanguage] = React.useState<string>(() => (window as any).__txat_target_lang || 'en');
+  const [attempt, setAttempt] = React.useState(0);
+  const [statuses, setStatuses] = React.useState<Record<string, string>>({});
+  const report = React.useCallback((key: string, status?: string) => {
+    setStatuses(prev => {
+      const next = { ...prev };
+      if (status) next[key] = status;
+      else delete next[key];
+      return next;
+    });
+  }, []);
+  const solo = participants.every(p => p.isLocal);
+  const sources = microphones.filter(({ participant, publication }) =>
+    connected && participant.isLocal === solo && participant.attributes['txat.captions'] === '1' &&
+    !publication.isMuted && publication.track?.mediaStreamTrack.readyState === 'live');
+  const change = (value: string) => {
+    setLanguage(value);
+    (window as any).__txat_target_lang = value;
+    try { localStorage.setItem('txat_target_lang', value); } catch {}
+  };
+  const keys = sources.map(({ publication }) => [publication.trackSid, language, attempt].join(':'));
+  const error = keys.map(key => statuses[key]).find(state => state && state !== 'live');
+  const status = !keys.length ? 'Waiting for a caption-enabled microphone' :
+    keys.every(key => statuses[key] === 'live') ? 'Live captions connected' : 'Connecting live captions';
+  return <>
+    <LanguageDropdownInControlBar language={language} onChange={change} status={status}
+      error={error} retry={() => setAttempt(n => n + 1)} />
+    {sources.map(({ participant, publication }, index) => <SpeakerCaptions
+      key={keys[index]} sessionKey={keys[index]} identity={participant.identity}
+      track={publication.track!.mediaStreamTrack} language={language} report={report} />)}
+  </>;
 }
 
-function CaptionPortal(props: { identity: string; blocks: { id: number; ts: number; text: string }[]; tblocks: { id: number; ts: number; text: string }[]; active?: { id: number; ts: number; text: string } }) {
-  const { identity, blocks, tblocks, active } = props;
+function SpeakerCaptions({ identity, track, language, sessionKey, report }: {
+  identity: string; track: MediaStreamTrack; language: string; sessionKey: string;
+  report: (key: string, status?: string) => void;
+}) {
+  const [lines, setLines] = React.useState({ source: '', translation: '' });
+  React.useEffect(() => {
+    const close = startCaptionSession(track, language, {
+      onLive: () => report(sessionKey, 'live'),
+      onError: message => report(sessionKey, message),
+      onDelta: (side, delta) => setLines(prev => ({
+        ...prev, [side]: (prev[side] + delta).slice(-1800),
+      })),
+    });
+    return () => { close(); report(sessionKey); };
+  }, [track, language, sessionKey, report]);
   const participants = useParticipants();
   const [container, setContainer] = React.useState<Element | null>(null);
   const [isDesktop, setIsDesktop] = React.useState(false);
@@ -1258,7 +755,7 @@ function CaptionPortal(props: { identity: string; blocks: { id: number; ts: numb
     } else {
       setShowJump(true);
     }
-  }, [blocks, tblocks, active?.id, active?.text]);
+  }, [lines]);
 
   const isLocal = participants.some((p) => p.identity === identity && p.isLocal);
   const bubbleBg = isLocal ? 'rgba(0,122,255,0.75)' : 'rgba(60,60,67,0.75)';
@@ -1291,43 +788,13 @@ function CaptionPortal(props: { identity: string; blocks: { id: number; ts: numb
           padding: '4px 0',
         }}
       >
-        {blocks.map((b) => {
-          const translation = tblocks.find((t) => t.id === b.id);
-          return (
-            <div
-              key={b.id}
-              style={{
-                background: bubbleBg,
-                borderRadius: bubbleRadius,
-                padding: '8px 14px',
-                maxWidth: '88%',
-                color: 'white',
-                lineHeight: 1.45,
-              }}
-            >
-              <div style={{ fontSize: 13, opacity: 0.75, whiteSpace: 'pre-wrap' }}>{b.text}</div>
-              {translation && (
-                <div style={{ fontSize: isDesktop ? 15 : 14, fontWeight: 600, whiteSpace: 'pre-wrap', marginTop: 2 }}>{translation.text}</div>
-              )}
-            </div>
-          );
-        })}
-        {active && (
-          <div
-            key={`active-${active.id}`}
-            style={{
-              background: bubbleBg,
-              borderRadius: bubbleRadius,
-              padding: '8px 14px',
-              maxWidth: '88%',
-              color: 'white',
-              lineHeight: 1.45,
-              opacity: 0.8,
-            }}
-          >
-            <div style={{ fontSize: 13, whiteSpace: 'pre-wrap', fontStyle: 'italic' }}>{active.text}</div>
-          </div>
-        )}
+        {(lines.source || lines.translation) && <div style={{
+          background: bubbleBg, borderRadius: bubbleRadius, padding: '8px 14px',
+          maxWidth: '88%', color: 'white', lineHeight: 1.45, whiteSpace: 'pre-wrap',
+        }}>
+          <div style={{ fontSize: 13, opacity: 0.8 }}>{lines.source}</div>
+          <div lang={language} style={{ fontSize: isDesktop ? 15 : 14, fontWeight: 600 }}>{lines.translation}</div>
+        </div>}
       </div>
       {showJump && (
         <button

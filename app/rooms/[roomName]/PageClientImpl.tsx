@@ -37,6 +37,7 @@ import { useLowCPUOptimizer } from '@/lib/usePerfomanceOptimiser';
 import { appendCaption, type CaptionTurn } from '@/lib/captionTurns';
 import { startRecoverableCaptions } from '@/lib/liveCaptionRecovery';
 import { captionLanguages } from '@/lib/captionLanguages';
+import { LivingGlassStage } from '@/components/living-glass/LivingGlassStage';
 
 const CONN_DETAILS_ENDPOINT =
   process.env.NEXT_PUBLIC_CONN_DETAILS_ENDPOINT ?? '/api/connection-details';
@@ -89,7 +90,7 @@ export function PageClientImpl(props: {
         <div style={{ display: 'grid', placeItems: 'center', height: '100%' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
             {/* Header logo to match home page */}
-            <div className="header" style={{ display: 'flex', justifyContent: 'center', marginBottom: 8 }}>
+            <div className="header" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, marginBottom: 8 }}>
               <h1
                 aria-label="Txat"
                 style={{
@@ -103,6 +104,20 @@ export function PageClientImpl(props: {
               >
                 Txat
               </h1>
+              <span
+                style={{
+                  fontSize: 11,
+                  letterSpacing: '0.06em',
+                  textTransform: 'uppercase',
+                  padding: '3px 10px',
+                  borderRadius: 999,
+                  background: 'rgba(255, 107, 95, 0.14)',
+                  border: '1px solid rgba(255, 107, 95, 0.36)',
+                  color: '#ff9d94',
+                }}
+              >
+                Living Glass Preview
+              </span>
             </div>
             <PreJoin
               defaults={preJoinDefaults}
@@ -340,19 +355,61 @@ function VideoConferenceComponent(props: {
     []
   );
 
+  const [useLivingGlass, setUseLivingGlass] = React.useState<boolean>(() =>
+    typeof window === 'undefined'
+      ? true
+      : new URLSearchParams(window.location.search).get('ui') !== 'classic',
+  );
+  const captionsEnabled =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('captions') === '1';
+
   return (
     <div className="lk-room-container" style={{ position: 'relative' }}>
       <RoomContext.Provider value={room}>
-        <KeyboardShortcuts />
-        <ChatTranslator room={room} />
-        <HideAgentTiles />
-        <VideoMirrorAll />
-        <VideoConference
-          chatMessageFormatter={(m) => translateChatFormatter(m) || chatFormatter(m)}
-          SettingsComponent={SHOW_SETTINGS_MENU ? SettingsMenu : undefined}
-        />
-        <CopyLinkButtonInControlBar />
-        {new URLSearchParams(window.location.search).get('captions') === '1' && <LiveCaptions room={room} />}
+        {useLivingGlass ? (
+          <LivingGlassStage
+            room={room}
+            captionsEnabled={captionsEnabled}
+            onSwitchToClassic={() => setUseLivingGlass(false)}
+            onLeave={handleOnLeave}
+          />
+        ) : (
+          <>
+            <KeyboardShortcuts />
+            <ChatTranslator room={room} />
+            <HideAgentTiles />
+            <VideoMirrorAll />
+            <VideoConference
+              chatMessageFormatter={(m) => translateChatFormatter(m) || chatFormatter(m)}
+              SettingsComponent={SHOW_SETTINGS_MENU ? SettingsMenu : undefined}
+            />
+            <CopyLinkButtonInControlBar />
+            {captionsEnabled && <LiveCaptions room={room} />}
+            <button
+              type="button"
+              onClick={() => setUseLivingGlass(true)}
+              style={{
+                position: 'fixed',
+                top: 14,
+                right: 16,
+                zIndex: 10000,
+                padding: '6px 12px',
+                borderRadius: 999,
+                border: '1px solid rgba(255, 107, 95, 0.45)',
+                background: 'rgba(18, 19, 25, 0.78)',
+                backdropFilter: 'blur(14px)',
+                color: '#ff9d94',
+                fontSize: 12,
+                fontWeight: 500,
+                cursor: 'pointer',
+              }}
+              title="Switch to Living Glass view"
+            >
+              Living Glass
+            </button>
+          </>
+        )}
         <DebugMode />
         <RecordingIndicator />
       </RoomContext.Provider>
